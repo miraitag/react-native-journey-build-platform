@@ -17,6 +17,7 @@ import type {
   Screen,
   SpacingValue,
 } from './entities.ts';
+import { ownerOf, statesOf, type NodeOwner } from './components.ts';
 import { RnjbError } from './errors.ts';
 import type { ClockPort, IdPort } from './ports.ts';
 
@@ -89,23 +90,17 @@ export function createDocument(input: CreateDocumentInput, clock: ClockPort): Rn
 // Lookups
 // ---------------------------------------------------------------------------
 
-function screenOf(draft: Draft<RnjbDocument>, screenId: string): Draft<Screen> {
-  const screen = draft.screens.find((candidate) => candidate.id === screenId);
-  if (!screen) throw new RnjbError('RNJB-602', { screenId });
-  return screen;
-}
-
-function nodeOf(screen: Draft<Screen>, nodeId: string): Draft<DocumentNode> {
+function nodeOf(screen: Draft<NodeOwner>, nodeId: string): Draft<DocumentNode> {
   const node = screen.nodes[nodeId];
   if (!node) throw new RnjbError('RNJB-601', { nodeId });
   return node;
 }
 
-function parentOf(screen: Draft<Screen>, nodeId: string): Draft<DocumentNode> | undefined {
+function parentOf(screen: Draft<NodeOwner>, nodeId: string): Draft<DocumentNode> | undefined {
   return Object.values(screen.nodes).find((node) => node.children.includes(nodeId));
 }
 
-function descendantsOf(screen: Draft<Screen> | Screen, nodeId: string): string[] {
+function descendantsOf(screen: Draft<NodeOwner> | NodeOwner, nodeId: string): string[] {
   const result: string[] = [];
   const stack = [nodeId];
   while (stack.length > 0) {
@@ -180,7 +175,7 @@ export const duplicateScreen =
     onCreated?: (screenId: string) => void,
   ): Command =>
   (draft, { ids }) => {
-    const source = screenOf(draft, screenId);
+    const source = ownerOf(draft, screenId);
     const newId = ids.next();
     const mapped = new Map<string, string>();
     for (const id of Object.keys(source.nodes)) mapped.set(id, ids.next());
@@ -200,7 +195,7 @@ export const duplicateScreen =
       name,
       rootId: mapped.get(source.rootId) as string,
       nodes,
-      states: source.states.map((state) => ({
+      states: statesOf(source).map((state) => ({
         id: ids.next(),
         name: state.name,
         sample: JSON.parse(JSON.stringify(state.sample)) as typeof state.sample,
@@ -214,7 +209,7 @@ export const duplicateScreen =
 export const renameScreen =
   (screenId: string, name: string): Command =>
   (draft) => {
-    screenOf(draft, screenId).name = name;
+    ownerOf(draft, screenId).name = name;
   };
 
 export const removeScreen =
@@ -238,14 +233,14 @@ export const removeScreen =
 export const setInitialScreen =
   (screenId: string): Command =>
   (draft) => {
-    screenOf(draft, screenId);
+    ownerOf(draft, screenId);
     draft.board.initialScreenId = screenId;
   };
 
 export const moveScreenOnBoard =
   (screenId: string, position: BoardPosition): Command =>
   (draft) => {
-    screenOf(draft, screenId);
+    ownerOf(draft, screenId);
     draft.board.positions[screenId] = position;
   };
 
@@ -262,7 +257,7 @@ export const reorderScreen =
 export const setStateSample =
   (screenId: string, stateId: string, sample: Record<string, JsonValue>): Command =>
   (draft) => {
-    const state = screenOf(draft, screenId).states.find((candidate) => candidate.id === stateId);
+    const state = statesOf(ownerOf(draft, screenId)).find((candidate) => candidate.id === stateId);
     if (!state) throw new RnjbError('RNJB-602', { screenId, stateId });
     state.sample = sample;
   };
@@ -275,7 +270,7 @@ export const setStateSample =
 export const STATE_NAME_PATTERN = /^[a-z][A-Za-z0-9]{0,39}$/;
 
 const checkedStateName = (screen: Draft<Screen>, name: string, ignoreId?: string): string => {
-  const taken = screen.states.some(
+  const taken = statesOf(screen).some(
     (state) => state.id !== ignoreId && state.name.toLowerCase() === name.toLowerCase(),
   );
   if (!STATE_NAME_PATTERN.test(name) || taken) throw new RnjbError('RNJB-606', { name });
@@ -285,7 +280,8 @@ const checkedStateName = (screen: Draft<Screen>, name: string, ignoreId?: string
 export const addState =
   (screenId: string, name: string, onCreated?: (stateId: string) => void): Command =>
   (draft, { ids }) => {
-    const screen = screenOf(draft, screenId);
+    const screen = ownerOf(draft, screenId);
+    if (!('states' in screen)) throw new RnjbError('RNJB-602', { screenId });
     const id = ids.next();
     screen.states.push({ id, name: checkedStateName(screen, name), sample: {} });
     onCreated?.(id);
@@ -294,7 +290,8 @@ export const addState =
 export const renameState =
   (screenId: string, stateId: string, name: string): Command =>
   (draft) => {
-    const screen = screenOf(draft, screenId);
+    const screen = ownerOf(draft, screenId);
+    if (!('states' in screen)) throw new RnjbError('RNJB-602', { screenId });
     const state = screen.states.find((candidate) => candidate.id === stateId);
     if (!state) throw new RnjbError('RNJB-602', { screenId, stateId });
     state.name = checkedStateName(screen, name, stateId);
@@ -303,7 +300,8 @@ export const renameState =
 export const removeState =
   (screenId: string, stateId: string): Command =>
   (draft) => {
-    const screen = screenOf(draft, screenId);
+    const screen = ownerOf(draft, screenId);
+    if (!('states' in screen)) throw new RnjbError('RNJB-602', { screenId });
     if (!screen.states.some((candidate) => candidate.id === stateId)) {
       throw new RnjbError('RNJB-602', { screenId, stateId });
     }
@@ -329,7 +327,7 @@ export interface InsertNodeInput {
 export const insertNode =
   (input: InsertNodeInput, onCreated?: (nodeId: string) => void): Command =>
   (draft, { ids }) => {
-    const screen = screenOf(draft, input.screenId);
+    const screen = ownerOf(draft, input.screenId);
     const parent = nodeOf(screen, input.parentId);
     const source: Record<string, DocumentNode> = { ...input.subtree, [input.node.id]: input.node };
     const copy = (originalId: string): string => {
@@ -356,7 +354,7 @@ export const insertNode =
 export const removeNode =
   (screenId: string, nodeId: string): Command =>
   (draft) => {
-    const screen = screenOf(draft, screenId);
+    const screen = ownerOf(draft, screenId);
     if (screen.rootId === nodeId) throw new RnjbError('RNJB-604', { nodeId });
     nodeOf(screen, nodeId);
     const parent = parentOf(screen, nodeId);
@@ -378,7 +376,7 @@ export const moveNode =
     slot?: NodeSlot,
   ): Command =>
   (draft) => {
-    const screen = screenOf(draft, screenId);
+    const screen = ownerOf(draft, screenId);
     if (screen.rootId === nodeId) throw new RnjbError('RNJB-604', { nodeId });
     const newParent = nodeOf(screen, newParentId);
     if (descendantsOf(screen, nodeId).includes(newParentId)) {
@@ -399,7 +397,7 @@ export const moveNode =
 export const setNodeSlot =
   (screenId: string, nodeId: string, slot: NodeSlot | undefined): Command =>
   (draft) => {
-    const node = nodeOf(screenOf(draft, screenId), nodeId);
+    const node = nodeOf(ownerOf(draft, screenId), nodeId);
     if (node.kind !== 'component') throw new RnjbError('RNJB-601', { nodeId });
     if (slot) node.slot = slot;
     else delete node.slot;
@@ -408,7 +406,7 @@ export const setNodeSlot =
 export const setProp =
   (screenId: string, nodeId: string, prop: string, value: PropValue | undefined): Command =>
   (draft) => {
-    const node = nodeOf(screenOf(draft, screenId), nodeId);
+    const node = nodeOf(ownerOf(draft, screenId), nodeId);
     if (node.kind !== 'component') throw new RnjbError('RNJB-601', { nodeId });
     if (value === undefined) delete node.props[prop];
     else node.props[prop] = value;
@@ -421,7 +419,7 @@ export const setProp =
 export const convertPropToString =
   (screenId: string, nodeId: string, prop: string, text: string): Command =>
   (draft) => {
-    const node = nodeOf(screenOf(draft, screenId), nodeId);
+    const node = nodeOf(ownerOf(draft, screenId), nodeId);
     if (node.kind !== 'component') throw new RnjbError('RNJB-601', { nodeId });
     const key = `${nodeId}.${prop}`;
     draft.strings[key] = text;
@@ -431,7 +429,7 @@ export const convertPropToString =
 export const updateLayout =
   (screenId: string, nodeId: string, layout: Partial<Layout>): Command =>
   (draft) => {
-    const node = nodeOf(screenOf(draft, screenId), nodeId);
+    const node = nodeOf(ownerOf(draft, screenId), nodeId);
     if (node.kind !== 'component') throw new RnjbError('RNJB-601', { nodeId });
     for (const [key, value] of Object.entries(layout) as [keyof Layout, Layout[keyof Layout]][]) {
       if (value === undefined) delete node.layout[key];
@@ -455,7 +453,7 @@ export const setSpacing =
     value: SpacingValue | undefined,
   ): Command =>
   (draft) => {
-    const node = nodeOf(screenOf(draft, screenId), nodeId);
+    const node = nodeOf(ownerOf(draft, screenId), nodeId);
     if (node.kind !== 'component') throw new RnjbError('RNJB-601', { nodeId });
     if (target === 'gap') {
       if (value === undefined) delete node.spacing.gap;
@@ -475,8 +473,8 @@ export const setSpacing =
 export const addConnection =
   (connection: Omit<Connection, 'id'>): Command =>
   (draft, { ids }) => {
-    screenOf(draft, connection.fromScreenId);
-    screenOf(draft, connection.toScreenId);
+    ownerOf(draft, connection.fromScreenId);
+    ownerOf(draft, connection.toScreenId);
     draft.connections.push({ ...connection, id: ids.next() });
   };
 
@@ -490,7 +488,7 @@ export const setConnectionTarget =
   (connectionId: string, toScreenId: string): Command =>
   (draft) => {
     const connection = connectionOf(draft, connectionId);
-    screenOf(draft, toScreenId);
+    ownerOf(draft, toScreenId);
     connection.toScreenId = toScreenId;
   };
 

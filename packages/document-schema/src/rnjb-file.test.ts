@@ -150,3 +150,82 @@ describe('.rnjb file', () => {
     );
   });
 });
+
+describe('journey components in the schema', () => {
+  const view = (id: string, extra: object = {}) => ({
+    id,
+    kind: 'component' as const,
+    ref,
+    props: {},
+    children: [],
+    layout: {},
+    spacing: {},
+    ...extra,
+  });
+  const withComponents = (components: unknown, screenNodes?: Record<string, unknown>): unknown => {
+    const doc = sampleDocument();
+    const screen = doc.screens[0]!;
+    return {
+      ...doc,
+      screens: [{ ...screen, nodes: { ...screen.nodes, ...screenNodes } }],
+      components,
+    };
+  };
+  const card = (extra: object = {}) => ({
+    id: 'c1',
+    name: 'OfferCard',
+    rootId: 'r',
+    nodes: { r: view('r') },
+    logic: { hooks: [], blocks: [] },
+    props: [{ name: 'title', type: 'string' }],
+    ...extra,
+  });
+  const ok = (value: unknown) => documentSchema.safeParse(value).success;
+  const propBinding = (path: string) => ({
+    type: 'binding',
+    source: 'prop',
+    path,
+  });
+
+  it('accepts a component with a declared prop and an instance of it', () => {
+    const doc = withComponents(
+      [card({ nodes: { r: view('r', { props: { children: propBinding('title') } }) } })],
+      { i1: view('i1', { instanceOf: 'c1' }) },
+    );
+    expect(ok(doc)).toBe(true);
+  });
+
+  it('rejects an instance of a missing component', () => {
+    expect(ok(withComponents([card()], { i1: view('i1', { instanceOf: 'missing' }) }))).toBe(false);
+  });
+
+  it('rejects a prop binding outside a component', () => {
+    expect(
+      ok(withComponents([card()], { x: view('x', { props: { a: propBinding('title') } }) })),
+    ).toBe(false);
+  });
+
+  it('rejects a prop binding with an undeclared name', () => {
+    const nodes = { r: view('r', { props: { a: propBinding('other') } }) };
+    expect(ok(withComponents([card({ nodes })]))).toBe(false);
+  });
+
+  it('rejects an instance with children', () => {
+    const nodes = { i1: view('i1', { instanceOf: 'c1', children: ['k'] }), k: view('k') };
+    expect(ok(withComponents([card()], nodes))).toBe(false);
+  });
+
+  it('rejects repeated component names', () => {
+    expect(ok(withComponents([card(), card({ id: 'c2' })]))).toBe(false);
+  });
+
+  it('rejects a non-PascalCase name and invalid or repeated props', () => {
+    expect(ok(withComponents([card({ name: 'offer' })]))).toBe(false);
+    expect(ok(withComponents([card({ props: [{ name: '1x', type: 'string' }] })]))).toBe(false);
+    const twice = [
+      { name: 'a', type: 'string' },
+      { name: 'a', type: 'number' },
+    ];
+    expect(ok(withComponents([card({ props: twice })]))).toBe(false);
+  });
+});

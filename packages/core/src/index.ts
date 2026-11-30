@@ -4,6 +4,7 @@ export * from './naming.ts';
 export * from './categories.ts';
 export * from './ports.ts';
 export * from './commands.ts';
+export * from './components.ts';
 export * from './clone.ts';
 export * from './compare.ts';
 export * from './forms-data.ts';

@@ -1,16 +1,11 @@
 import type { Draft } from 'immer';
 import type { Command } from './commands.ts';
-import type { CodeBlock, HookUsage, RnjbDocument, Screen, ScreenLogic } from './entities.ts';
+import type { CodeBlock, HookUsage, Screen, ScreenLogic } from './entities.ts';
+import { ownerOf, type NodeOwner } from './components.ts';
 import { RnjbError } from './errors.ts';
 import { toCamelCase } from './naming.ts';
 
-function screenOf(draft: Draft<RnjbDocument>, screenId: string): Draft<Screen> {
-  const screen = draft.screens.find((candidate) => candidate.id === screenId);
-  if (!screen) throw new RnjbError('RNJB-602', { screenId });
-  return screen;
-}
-
-function hookOf(screen: Draft<Screen>, hookId: string): Draft<HookUsage> {
+function hookOf(screen: Draft<NodeOwner>, hookId: string): Draft<HookUsage> {
   const hook = screen.logic.hooks.find((candidate) => candidate.id === hookId);
   if (!hook) throw new RnjbError('RNJB-608', { kind: 'hook', id: hookId });
   return hook;
@@ -46,7 +41,7 @@ export interface NewHookUsage {
 export const addHook =
   (screenId: string, input: NewHookUsage, onCreated?: (hookId: string) => void): Command =>
   (draft, { ids }) => {
-    const screen = screenOf(draft, screenId);
+    const screen = ownerOf(draft, screenId);
     if (!HOOK_NAME.test(input.hook)) {
       throw new RnjbError('RNJB-609', { kind: 'hook', name: input.hook });
     }
@@ -65,7 +60,7 @@ export const addHook =
 export const removeHook =
   (screenId: string, hookId: string): Command =>
   (draft) => {
-    const screen = screenOf(draft, screenId);
+    const screen = ownerOf(draft, screenId);
     hookOf(screen, hookId);
     screen.logic.hooks = screen.logic.hooks.filter((hook) => hook.id !== hookId);
     for (const hook of screen.logic.hooks) {
@@ -80,7 +75,7 @@ export const removeHook =
 export const moveHookTo =
   (screenId: string, hookId: string, index: number): Command =>
   (draft) => {
-    const { hooks } = screenOf(draft, screenId).logic;
+    const { hooks } = ownerOf(draft, screenId).logic;
     const from = hooks.findIndex((hook) => hook.id === hookId);
     if (from < 0) throw new RnjbError('RNJB-608', { kind: 'hook', id: hookId });
     const to = Math.max(0, Math.min(index, hooks.length - 1));
@@ -100,10 +95,10 @@ export const moveHookTo =
 export const moveHook =
   (screenId: string, hookId: string, offset: -1 | 1): Command =>
   (draft, context) => {
-    const index = screenOf(draft, screenId).logic.hooks.findIndex((hook) => hook.id === hookId);
+    const index = ownerOf(draft, screenId).logic.hooks.findIndex((hook) => hook.id === hookId);
     if (index < 0) throw new RnjbError('RNJB-608', { kind: 'hook', id: hookId });
     const to = index + offset;
-    if (to < 0 || to >= screenOf(draft, screenId).logic.hooks.length) return;
+    if (to < 0 || to >= ownerOf(draft, screenId).logic.hooks.length) return;
     moveHookTo(screenId, hookId, to)(draft, context);
   };
 
@@ -132,7 +127,7 @@ export interface HookPatch {
 export const updateHook =
   (screenId: string, hookId: string, patch: HookPatch): Command =>
   (draft) => {
-    const screen = screenOf(draft, screenId);
+    const screen = ownerOf(draft, screenId);
     const hook = hookOf(screen, hookId);
     if (patch.name !== undefined) {
       const name = patch.name.trim();
@@ -168,7 +163,7 @@ export const updateHook =
 export const setHookBody =
   (screenId: string, hookId: string, body: Pick<CodeBlock, 'source'> | undefined): Command =>
   (draft) => {
-    const hook = hookOf(screenOf(draft, screenId), hookId);
+    const hook = hookOf(ownerOf(draft, screenId), hookId);
     if (body === undefined || body.source.trim() === '') delete hook.body;
     else hook.body = { language: 'ts', source: body.source, imports: hook.body?.imports ?? [] };
   };

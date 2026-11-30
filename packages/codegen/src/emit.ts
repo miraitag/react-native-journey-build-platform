@@ -239,7 +239,8 @@ function propOf(name: string, value: PropValue, imports: Imports): string {
       // react-hook-form exposes a field's value through `watch`, not as a property of the form.
       if (value.source === 'form') return `${name}={form.watch(${q(value.path)})}`;
       // A handler is a local `goTo` of the screen or an action it reads from the view model.
-      return value.source === 'handler'
+      // A component prop is a local of the component function (Task 3 owns the rest).
+      return value.source === 'handler' || value.source === 'prop'
         ? `${name}={${value.path}}`
         : `${name}={${access(BINDING_ROOTS[value.source], value.path)}}`;
     case 'expression':

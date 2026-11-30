@@ -45,7 +45,7 @@ export type PropValue =
   | { type: 'binding'; source: BindingSource; path: string }
   | { type: 'expression'; code: string };
 
-export type BindingSource = 'uiState' | 'form' | 'handler' | 'param';
+export type BindingSource = 'uiState' | 'form' | 'handler' | 'param' | 'prop';
 
 export type PropValueType = PropValue['type'];
 
@@ -98,6 +98,8 @@ export interface ComponentNode {
   slot?: NodeSlot;
   ref: ComponentRef;
   props: Record<string, PropValue>;
+  /** Id of the `JourneyComponent` this node is an instance of; its `children` are then always `[]`. */
+  instanceOf?: string;
   children: string[];
   layout: Layout;
   spacing: Spacing;
@@ -145,6 +147,18 @@ export interface Screen {
   nodes: Record<string, DocumentNode>;
   states: ScreenState[];
   logic: ScreenLogic;
+}
+
+export interface ComponentProp {
+  name: string;
+  type: 'string' | 'number' | 'boolean' | 'function' | 'unknown';
+}
+
+/** A screen-shaped piece of UI reused by instances; it has no states. */
+export interface JourneyComponent extends Omit<Screen, 'states'> {
+  props: ComponentProp[];
+  shared?: boolean;
+  origin?: string;
 }
 
 export interface TypedParam {
@@ -249,6 +263,7 @@ export interface RnjbDocument {
   libraries: LibraryRef[];
   profile: ProfileRef;
   screens: Screen[];
+  components?: JourneyComponent[];
   connections: Connection[];
   forms: Form[];
   data: DocumentData;

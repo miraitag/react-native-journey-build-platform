@@ -3,6 +3,7 @@ import type {
   Board,
   Category,
   CodeBlock,
+  ComponentProp,
   ComponentRef,
   Connection,
   DocumentData,
@@ -10,6 +11,7 @@ import type {
   DocumentNode,
   Form,
   HookUsage,
+  JourneyComponent,
   JsonValue,
   Layout,
   LibraryRef,
@@ -22,7 +24,7 @@ import type {
   Spacing,
   SpacingValue,
 } from '@rnjb/core';
-import { SLUG_MAX_LENGTH, SLUG_MIN_LENGTH, SLUG_PATTERN } from '@rnjb/core';
+import { isResultName, SLUG_MAX_LENGTH, SLUG_MIN_LENGTH, SLUG_PATTERN } from '@rnjb/core';
 import { z } from 'zod';
 
 /** Current `.rnjb` format version written by this platform. */
@@ -72,7 +74,7 @@ export const propValueSchema: z.ZodType<PropValue> = z.discriminatedUnion('type'
   z.strictObject({ type: z.literal('icon'), name: z.string().min(1) }),
   z.strictObject({
     type: z.literal('binding'),
-    source: z.enum(['uiState', 'form', 'handler', 'param']),
+    source: z.enum(['uiState', 'form', 'handler', 'param', 'prop']),
     path: z.string().min(1),
   }),
   z.strictObject({ type: z.literal('expression'), code: z.string() }),
@@ -153,6 +155,7 @@ export const nodeSchema: z.ZodType<DocumentNode> = z.discriminatedUnion('kind', 
       .strictObject({ prop: z.string().min(1), component: z.literal(true).optional() })
       .optional(),
     ref: componentRefSchema,
+    instanceOf: id.optional(),
     props: z.record(z.string(), propValueSchema),
     children: z.array(id),
     layout: layoutSchema,
@@ -188,6 +191,31 @@ const hookUsageSchema: z.ZodType<HookUsage> = z.strictObject({
   body: codeBlockSchema.optional(),
 });
 
+const logicSchema = z.strictObject({
+  hooks: z.array(hookUsageSchema),
+  blocks: z.array(codeBlockSchema),
+});
+
+/** Node rules shared by screens and components. */
+function checkNodes(owner: Pick<Screen, 'rootId' | 'nodes'>, ctx: z.RefinementCtx): void {
+  if (!owner.nodes[owner.rootId]) {
+    ctx.addIssue({ code: 'custom', path: ['rootId'], message: 'RNJB-601' });
+  }
+  for (const [key, node] of Object.entries(owner.nodes)) {
+    if (node.id !== key)
+      ctx.addIssue({ code: 'custom', path: ['nodes', key, 'id'], message: 'id ≠ key' });
+    node.children.forEach((child, index) => {
+      if (!owner.nodes[child]) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['nodes', key, 'children', index],
+          message: 'RNJB-601',
+        });
+      }
+    });
+  }
+}
+
 export const screenSchema: z.ZodType<Screen> = z
   .strictObject({
     id,
@@ -195,25 +223,35 @@ export const screenSchema: z.ZodType<Screen> = z
     rootId: id,
     nodes: z.record(id, nodeSchema),
     states: z.array(stateSchema),
-    logic: z.strictObject({ hooks: z.array(hookUsageSchema), blocks: z.array(codeBlockSchema) }),
+    logic: logicSchema,
   })
-  .superRefine((screen, ctx) => {
-    if (!screen.nodes[screen.rootId]) {
-      ctx.addIssue({ code: 'custom', path: ['rootId'], message: 'RNJB-601' });
-    }
-    for (const [key, node] of Object.entries(screen.nodes)) {
-      if (node.id !== key)
-        ctx.addIssue({ code: 'custom', path: ['nodes', key, 'id'], message: 'id ≠ key' });
-      node.children.forEach((child, index) => {
-        if (!screen.nodes[child]) {
-          ctx.addIssue({
-            code: 'custom',
-            path: ['nodes', key, 'children', index],
-            message: 'RNJB-601',
-          });
-        }
-      });
-    }
+  .superRefine(checkNodes);
+
+const componentPropSchema: z.ZodType<ComponentProp> = z.strictObject({
+  name: z.string().refine(isResultName, { message: 'RNJB-609' }),
+  type: z.enum(['string', 'number', 'boolean', 'function', 'unknown']),
+});
+
+export const componentSchema: z.ZodType<JourneyComponent> = z
+  .strictObject({
+    id,
+    name: z.string().regex(/^[A-Z][A-Za-z0-9]*$/),
+    rootId: id,
+    nodes: z.record(id, nodeSchema),
+    logic: logicSchema,
+    props: z.array(componentPropSchema),
+    shared: z.boolean().optional(),
+    origin: z.string().min(1).optional(),
+  })
+  .superRefine((component, ctx) => {
+    checkNodes(component, ctx);
+    const names = new Set<string>();
+    component.props.forEach((prop, index) => {
+      if (names.has(prop.name)) {
+        ctx.addIssue({ code: 'custom', path: ['props', index, 'name'], message: 'RNJB-609' });
+      }
+      names.add(prop.name);
+    });
   });
 
 const typedParam = z.strictObject({
@@ -318,6 +356,7 @@ export const documentSchema: z.ZodType<RnjbDocument> = z
     libraries: z.array(libraryRefSchema),
     profile: profileRefSchema,
     screens: z.array(screenSchema),
+    components: z.array(componentSchema).optional(),
     connections: z.array(connectionSchema),
     forms: z.array(formSchema),
     data: dataSchema,
@@ -329,6 +368,54 @@ export const documentSchema: z.ZodType<RnjbDocument> = z
     integrity: z.string(),
   })
   .superRefine((document, ctx) => {
+    const components = document.components ?? [];
+    const componentIds = new Set(components.map((component) => component.id));
+    const names = new Set<string>();
+    components.forEach((component, index) => {
+      if (names.has(component.name)) {
+        ctx.addIssue({ code: 'custom', path: ['components', index, 'name'], message: 'RNJB-609' });
+      }
+      names.add(component.name);
+    });
+    const owners = [
+      ...document.screens.map((owner, index) => ({
+        owner,
+        path: ['screens', index],
+        inside: undefined,
+      })),
+      ...components.map((owner, index) => ({ owner, path: ['components', index], inside: owner })),
+    ];
+    for (const { owner, path, inside } of owners) {
+      const declared = new Set(inside?.props.map((prop) => prop.name));
+      for (const [key, node] of Object.entries(owner.nodes)) {
+        if (node.kind !== 'component') continue;
+        if (node.instanceOf !== undefined) {
+          if (!componentIds.has(node.instanceOf)) {
+            ctx.addIssue({
+              code: 'custom',
+              path: [...path, 'nodes', key, 'instanceOf'],
+              message: 'RNJB-602',
+            });
+          }
+          if (node.children.length > 0) {
+            ctx.addIssue({
+              code: 'custom',
+              path: [...path, 'nodes', key, 'children'],
+              message: 'RNJB-601',
+            });
+          }
+        }
+        for (const [name, value] of Object.entries(node.props)) {
+          if (value.type === 'binding' && value.source === 'prop' && !declared.has(value.path)) {
+            ctx.addIssue({
+              code: 'custom',
+              path: [...path, 'nodes', key, 'props', name],
+              message: 'RNJB-609',
+            });
+          }
+        }
+      }
+    }
     const screenIds = new Set(document.screens.map((screen) => screen.id));
     document.connections.forEach((connection, index) => {
       for (const key of ['fromScreenId', 'toScreenId'] as const) {

@@ -1,6 +1,7 @@
 import type { Draft } from 'immer';
 import { insertNode, type Command } from './commands.ts';
-import type { NodeSlot, ComponentRef, DocumentNode, RnjbDocument, Screen } from './entities.ts';
+import type { NodeSlot, ComponentRef, DocumentNode } from './entities.ts';
+import { ownerOf, type NodeOwner } from './components.ts';
 import { RnjbError } from './errors.ts';
 
 /**
@@ -36,7 +37,7 @@ export function withStrings(
  * screen root and unknown ids are ignored. `undefined` when nothing is left.
  */
 export function extractFragment(
-  screen: Screen | Draft<Screen>,
+  screen: NodeOwner | Draft<NodeOwner>,
   nodeIds: readonly string[],
 ): NodeFragment | undefined {
   const wanted = new Set(nodeIds.filter((id) => id !== screen.rootId));
@@ -54,19 +55,13 @@ export function extractFragment(
   return rootIds.length > 0 ? { rootIds, nodes } : undefined;
 }
 
-function screenOf(draft: Draft<RnjbDocument>, screenId: string): Draft<Screen> {
-  const screen = draft.screens.find((candidate) => candidate.id === screenId);
-  if (!screen) throw new RnjbError('RNJB-602', { screenId });
-  return screen;
-}
-
-function fragmentOf(screen: Draft<Screen>, nodeIds: readonly string[]): NodeFragment {
+function fragmentOf(screen: Draft<NodeOwner>, nodeIds: readonly string[]): NodeFragment {
   const fragment = extractFragment(screen, nodeIds);
   if (!fragment) throw new RnjbError('RNJB-601', { nodeId: nodeIds.join(', ') });
   return fragment;
 }
 
-const parentIdOf = (screen: Draft<Screen>, nodeId: string): string =>
+const parentIdOf = (screen: Draft<NodeOwner>, nodeId: string): string =>
   Object.values(screen.nodes).find((node) => node.children.includes(nodeId))?.id ?? screen.rootId;
 
 /** Inserts a copied fragment at `index` of `parentId`, roots side by side, with fresh ids. */
@@ -108,7 +103,7 @@ export const duplicateNodes =
     onCreated?: (nodeIds: string[]) => void,
   ): Command =>
   (draft, context) => {
-    const screen = screenOf(draft, screenId);
+    const screen = ownerOf(draft, screenId);
     const fragment = fragmentOf(screen, nodeIds);
     const created: string[] = [];
     for (const rootId of fragment.rootIds) {
@@ -137,7 +132,7 @@ export const wrapNodes =
     onCreated?: (nodeId: string) => void,
   ): Command =>
   (draft, { ids }) => {
-    const screen = screenOf(draft, screenId);
+    const screen = ownerOf(draft, screenId);
     const { rootIds } = fragmentOf(screen, nodeIds);
     const parentIds = new Set(rootIds.map((id) => parentIdOf(screen, id)));
     if (parentIds.size !== 1) throw new RnjbError('RNJB-610', {});
@@ -163,7 +158,7 @@ export const wrapNodes =
 export const unwrapNode =
   (screenId: string, nodeId: string, onDone?: (childIds: string[]) => void): Command =>
   (draft) => {
-    const screen = screenOf(draft, screenId);
+    const screen = ownerOf(draft, screenId);
     const node = screen.nodes[nodeId];
     if (!node) throw new RnjbError('RNJB-601', { nodeId });
     if (screen.rootId === nodeId) throw new RnjbError('RNJB-604', { nodeId });
