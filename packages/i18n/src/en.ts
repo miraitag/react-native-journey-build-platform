@@ -272,6 +272,13 @@ export const en: Messages = {
       created: 'Component “{name}” created',
       cannotCreate:
         'Select nodes of the screen: the root or a selection containing instances cannot be used.',
+      rename: 'Rename component',
+      renameDescription: 'The component name changes across the journey and in the exported code.',
+      renamed: 'Component renamed to “{name}”',
+      shared: 'Use as general',
+      sharedOn: '“{name}” is used as a general component',
+      sharedOff: '“{name}” is no longer general',
+      hiddenName: 'A hidden component with that name already exists',
       detach: 'Detach from component',
       detached: 'Instance detached from “{name}”',
       propsOf: 'Props of {name}',

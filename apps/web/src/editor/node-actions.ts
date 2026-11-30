@@ -5,7 +5,10 @@ import {
   duplicateNodes,
   exposeProp,
   extractFragment,
+  instancesOf,
   moveScreenOnBoard,
+  renameComponent,
+  setComponentShared,
   unwrapNode,
   withStrings,
   type Command,
@@ -186,6 +189,8 @@ export function unwrapSelection(tabId: string): boolean {
 export function nudgeScreen(tabId: string, dx: number, dy: number): boolean {
   const current = editing(tabId);
   if (!current || current.tab.view.selectedNodeId) return false;
+  // A component frame is not on the board: it has no position to move.
+  if (!current.tab.document?.screens.some((item) => item.id === current.screen.id)) return false;
   const position = current.tab.document?.board.positions[current.screen.id] ?? { x: 0, y: 0 };
   apply(tabId, moveScreenOnBoard(current.screen.id, { x: position.x + dx, y: position.y + dy }));
   return true;
@@ -224,6 +229,56 @@ export function createComponentFromSelection(tabId: string): boolean {
   return true;
 }
 
+/** A component with this name and no instances has no frame: the user cannot see why it is taken. */
+function hiddenName(tabId: string, name: string, exceptId?: string): boolean {
+  const document = useTabs.getState().tabs.find((tab) => tab.id === tabId)?.document;
+  const taken = document?.components?.some(
+    (component) =>
+      component.name === name &&
+      component.id !== exceptId &&
+      instancesOf(document, component.id).length === 0,
+  );
+  if (taken) toast.error(currentTranslator().t('editor.components.hiddenName'));
+  return taken === true;
+}
+
+/** «Renombrar componente»: asks for the new name, prefilled with the current one. */
+export function renameComponentFromFrame(tabId: string, componentId: string): void {
+  const name = useTabs
+    .getState()
+    .tabs.find((tab) => tab.id === tabId)
+    ?.document?.components?.find((component) => component.id === componentId)?.name;
+  if (name !== undefined)
+    useComponentDialog.getState().ask({ kind: 'rename', tabId, componentId, name });
+}
+
+/** Runs the confirmed dialog of `renameComponentFromFrame`; `false` when it was refused. */
+export function confirmRenameComponent(tabId: string, componentId: string, name: string): boolean {
+  if (hiddenName(tabId, name, componentId)) return false;
+  try {
+    useTabs.getState().apply(tabId, renameComponent(componentId, name));
+  } catch (error) {
+    reportError(error);
+    return false;
+  }
+  toast.success(currentTranslator().t('editor.components.renamed', { name }));
+  return true;
+}
+
+/** «Usar como general»: marks the component, or not. */
+export function toggleComponentShared(tabId: string, componentId: string, shared: boolean): void {
+  const name = useTabs
+    .getState()
+    .tabs.find((tab) => tab.id === tabId)
+    ?.document?.components?.find((component) => component.id === componentId)?.name;
+  apply(tabId, setComponentShared(componentId, shared));
+  toast.success(
+    currentTranslator().t(shared ? 'editor.components.sharedOn' : 'editor.components.sharedOff', {
+      name: name ?? '',
+    }),
+  );
+}
+
 /** Runs the confirmed dialog of `createComponentFromSelection`; `false` when it was refused. */
 export function confirmCreateComponent(
   tabId: string,
@@ -231,6 +286,7 @@ export function confirmCreateComponent(
   ids: string[],
   name: string,
 ): boolean {
+  if (hiddenName(tabId, name)) return false;
   try {
     useTabs.getState().apply(
       tabId,

@@ -27,6 +27,28 @@ test('a selection becomes a component, its prop is set on the instance, and it d
   const label = board.getByRole('button', { name: '◇ OfferCard · 1 uso' });
   await expect(label).toBeVisible();
 
+  // On its frame, the component is renamed (the name dialog starts with the current one) and
+  // marked as general.
+  await label.click();
+  await inspector.getByRole('button', { name: 'Acciones de componente' }).click();
+  await page.getByRole('menuitem', { name: 'Renombrar componente' }).click();
+  const renaming = page.getByRole('dialog', { name: 'Renombrar componente' });
+  const newName = renaming.getByRole('textbox', { name: 'Nombre del componente' });
+  await expect(newName).toHaveValue('OfferCard');
+  await newName.fill('OfferTile');
+  await newName.press('Enter');
+  await expect(board.getByRole('button', { name: '◇ OfferTile · 1 uso' })).toBeVisible();
+  await inspector.getByRole('button', { name: 'Acciones de componente' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Usar como general' }).click();
+  await inspector.getByRole('button', { name: 'Acciones de componente' }).click();
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Usar como general' })).toBeChecked();
+  await page.keyboard.press('Escape');
+  await inspector.getByRole('button', { name: 'Acciones de componente' }).click();
+  await page.getByRole('menuitem', { name: 'Renombrar componente' }).click();
+  await newName.fill('OfferCard');
+  await newName.press('Enter');
+  await expect(label).toBeVisible();
+
   // In its frame, the Chip's label becomes the prop `title`.
   await label.click();
   await page.getByRole('tab', { name: 'Capas' }).click();
@@ -73,6 +95,18 @@ test('a selection becomes a component, its prop is set on the instance, and it d
       .getByRole('button', { name: 'Chip', exact: true }),
   ).toBeVisible();
   await expect(frame.getByText('Hola').first()).toBeVisible();
+
+  // OfferCard has no instances now: its name is taken, and the message says why.
+  await page
+    .getByRole('list', { name: /^Árbol de nodos/ })
+    .getByRole('button', { name: 'Chip', exact: true })
+    .click();
+  await inspector.getByRole('button', { name: 'Acciones de componente' }).click();
+  await page.getByRole('menuitem', { name: 'Crear componente' }).click();
+  const again = page.getByRole('dialog', { name: 'Crear componente' });
+  await again.getByRole('textbox', { name: 'Nombre del componente' }).fill('OfferCard');
+  await again.getByRole('textbox', { name: 'Nombre del componente' }).press('Enter');
+  await expect(page.getByText('Ya existe un componente oculto con ese nombre')).toBeVisible();
 });
 
 test('a block dropped twice is one component, its hook moves there and its code shows', async ({

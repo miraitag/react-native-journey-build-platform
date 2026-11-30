@@ -170,4 +170,33 @@ export function MenuItem({
   );
 }
 
+export function MenuCheckboxItem({
+  children,
+  checked,
+  onCheckedChange,
+  disabled,
+}: {
+  children: ReactNode;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <DropdownMenu.CheckboxItem
+      checked={checked}
+      onCheckedChange={onCheckedChange}
+      disabled={disabled}
+      className={cx(
+        'flex h-7 items-center gap-2 rounded-md px-2 outline-none select-none',
+        'data-[highlighted]:bg-hover data-[disabled]:opacity-45',
+      )}
+    >
+      <span className="flex size-4 items-center justify-center text-fg-muted">
+        <DropdownMenu.ItemIndicator>✓</DropdownMenu.ItemIndicator>
+      </span>
+      <span className="flex-1">{children}</span>
+    </DropdownMenu.CheckboxItem>
+  );
+}
+
 export const MenuSeparator = () => <DropdownMenu.Separator className="my-1 h-px bg-line-subtle" />;

@@ -31,6 +31,7 @@ import type {
   ComponentNode,
   ComponentProp,
   DocumentNode,
+  JourneyComponent,
   PropValue,
   PropValueType,
   RnjbDocument,
@@ -42,6 +43,7 @@ import {
   EmptyState,
   IconButton,
   Menu,
+  MenuCheckboxItem,
   MenuContent,
   MenuItem,
   MenuTrigger,
@@ -71,6 +73,8 @@ import {
   canDetachInstance,
   createComponentFromSelection,
   detachSelection,
+  renameComponentFromFrame,
+  toggleComponentShared,
 } from './node-actions.ts';
 import { LayoutEditor } from './LayoutEditor.tsx';
 
@@ -281,6 +285,34 @@ function SlotField({
   );
 }
 
+/** Rename and «general» of the component whose frame or root is selected. */
+function ComponentActions({ tabId, component }: { tabId: string; component: JourneyComponent }) {
+  const i18n = useT();
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <IconButton
+          label={i18n.t('editor.components.actions')}
+          tooltipSide="left"
+          icon={<MoreHorizontal size={14} />}
+          className="absolute top-2 right-9"
+        />
+      </MenuTrigger>
+      <MenuContent align="end">
+        <MenuItem onSelect={() => renameComponentFromFrame(tabId, component.id)}>
+          {i18n.t('editor.components.rename')}
+        </MenuItem>
+        <MenuCheckboxItem
+          checked={component.shared === true}
+          onCheckedChange={(shared) => toggleComponentShared(tabId, component.id, shared)}
+        >
+          {i18n.t('editor.components.shared')}
+        </MenuCheckboxItem>
+      </MenuContent>
+    </Menu>
+  );
+}
+
 export function Inspector({
   tabId,
   editable,
@@ -303,8 +335,19 @@ export function Inspector({
       reportError(error, i18n);
     }
   };
+  const frameOf =
+    screen && !document.screens.some((candidate) => candidate.id === screen.id)
+      ? document.components?.find((candidate) => candidate.id === screen.id)
+      : undefined;
   if (!screen || !node) {
-    return (
+    return frameOf && editable ? (
+      <div className="relative h-full">
+        <ComponentActions tabId={tabId} component={frameOf} />
+        <EmptyState title={i18n.t('editor.inspector.emptyTitle')}>
+          {i18n.t('editor.inspector.emptyBody')}
+        </EmptyState>
+      </div>
+    ) : (
       <EmptyState title={i18n.t('editor.inspector.emptyTitle')}>
         {i18n.t('editor.inspector.emptyBody')}
       </EmptyState>
@@ -361,6 +404,9 @@ export function Inspector({
               </MenuItem>
             </MenuContent>
           </Menu>
+        )}
+        {editable && frameOf && node.id === screen.rootId && (
+          <ComponentActions tabId={tabId} component={frameOf} />
         )}
         {editable && node.id !== screen.rootId && (
           <IconButton

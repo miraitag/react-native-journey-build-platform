@@ -3,6 +3,7 @@ import { create } from 'zustand';
 /** A name the user is asked for before a component command runs. */
 export type ComponentRequest =
   | { kind: 'create'; tabId: string; screenId: string; ids: string[]; name: string }
+  | { kind: 'rename'; tabId: string; componentId: string; name: string }
   | {
       kind: 'expose';
       tabId: string;

@@ -3,24 +3,25 @@ import { Button, Dialog, DialogContent } from '@rnjb/ui';
 import { useT } from '../app/preferences.ts';
 import { CommitInput } from './CommitInput.tsx';
 import { useComponentDialog, type ComponentRequest } from './component-dialog.ts';
-import { confirmCreateComponent, confirmExposeProp } from './node-actions.ts';
+import {
+  confirmCreateComponent,
+  confirmExposeProp,
+  confirmRenameComponent,
+} from './node-actions.ts';
 
 /** Asks for the name of a new component or of a prop to expose. */
 export function ComponentDialog() {
   const request = useComponentDialog((state) => state.request);
   const close = useComponentDialog((state) => state.close);
   const i18n = useT();
-  const create = request?.kind === 'create';
+  const kind = request?.kind;
+  const key = kind === 'create' ? 'create' : kind === 'rename' ? 'rename' : 'makeProp';
   return (
     <Dialog open={request !== undefined} onOpenChange={(next) => !next && close()}>
       {request && (
         <DialogContent
-          title={i18n.t(create ? 'editor.components.create' : 'editor.components.makeProp')}
-          description={i18n.t(
-            create
-              ? 'editor.components.createDescription'
-              : 'editor.components.makePropDescription',
-          )}
+          title={i18n.t(`editor.components.${key}`)}
+          description={i18n.t(`editor.components.${key}Description`)}
           closeLabel={i18n.t('common.close')}
           width={400}
         >
@@ -35,19 +36,21 @@ function NameForm({ request, onDone }: { request: ComponentRequest; onDone: () =
   const i18n = useT();
   const [name, setName] = useState(request.name);
   const label = i18n.t(
-    request.kind === 'create' ? 'editor.components.name' : 'editor.components.propName',
+    request.kind === 'expose' ? 'editor.components.propName' : 'editor.components.name',
   );
   const confirm = (typed: string) => {
     const done =
       request.kind === 'create'
         ? confirmCreateComponent(request.tabId, request.screenId, request.ids, typed.trim())
-        : confirmExposeProp(
-            request.tabId,
-            request.componentId,
-            request.nodeId,
-            request.propName,
-            typed.trim(),
-          );
+        : request.kind === 'rename'
+          ? confirmRenameComponent(request.tabId, request.componentId, typed.trim())
+          : confirmExposeProp(
+              request.tabId,
+              request.componentId,
+              request.nodeId,
+              request.propName,
+              typed.trim(),
+            );
     if (done) onDone();
   };
   return (

@@ -276,6 +276,14 @@ export const es = {
       created: 'Componente «{name}» creado',
       cannotCreate:
         'Selecciona nodos de la pantalla: no se puede usar la raíz ni una selección con instancias.',
+      rename: 'Renombrar componente',
+      renameDescription:
+        'El nombre del componente cambia en todo el journey y en el código exportado.',
+      renamed: 'Componente renombrado a «{name}»',
+      shared: 'Usar como general',
+      sharedOn: '«{name}» se usa como general',
+      sharedOff: '«{name}» ya no es general',
+      hiddenName: 'Ya existe un componente oculto con ese nombre',
       detach: 'Separar del componente',
       detached: 'Instancia separada de «{name}»',
       propsOf: 'Props de {name}',
