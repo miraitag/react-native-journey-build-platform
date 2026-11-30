@@ -261,6 +261,21 @@ describe('component commands', () => {
     }
   });
 
+  it('exposing a text gives each instance its own key with the same text', () => {
+    const base = screenDoc();
+    const chip = base.components?.[0]?.nodes.t as ComponentNode;
+    chip.props.title = { type: 'string', key: 'shared' };
+    base.strings.shared = 'Hello';
+    const doc = applyCommand(base, exposeProp('c1', 't', 'title', 'title'), cx).document;
+    const values = ['i1', 'i2'].map((id) => {
+      const node = doc.screens.flatMap((s) => Object.values(s.nodes)).find((x) => x.id === id);
+      return (node as ComponentNode).props.title;
+    });
+    const keys = values.map((v) => (v?.type === 'string' ? v.key : ''));
+    expect(keys[0]).not.toBe(keys[1]);
+    expect(keys.map((key) => doc.strings[key])).toEqual(['Hello', 'Hello']);
+  });
+
   it('renaming a prop renames it in every instance', () => {
     let doc = applyCommand(screenDoc(), exposeProp('c1', 't', 'title', 'title'), cx).document;
     doc = applyCommand(doc, renameComponentProp('c1', 'title', 'heading'), cx).document;

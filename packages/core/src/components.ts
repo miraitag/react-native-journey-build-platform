@@ -280,7 +280,15 @@ export const exposeProp =
     component.props.push({ name, type: propType(current) });
     if (current) {
       for (const instance of instanceNodes(draft, componentId)) {
-        instance.props[name] = JSON.parse(JSON.stringify(current)) as PropValue;
+        const copy = JSON.parse(JSON.stringify(current)) as PropValue;
+        // A text is the instance's own: each one gets a key of its own, with the same text.
+        if (copy.type === 'string') {
+          const text = draft.strings[copy.key];
+          const key = `${instance.id}.${name}`;
+          if (key !== copy.key && text !== undefined) draft.strings[key] = text;
+          copy.key = key;
+        }
+        instance.props[name] = copy;
       }
     }
     node.props[propName] = propBinding(name);

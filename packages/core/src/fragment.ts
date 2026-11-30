@@ -117,6 +117,22 @@ export const duplicateNodes =
         (ids) => created.push(...ids),
       )(draft, context);
     }
+    // A copy owns its texts: editing one must not rewrite the other.
+    const copy = (id: string) => {
+      const node = screen.nodes[id] as Draft<DocumentNode> | undefined;
+      if (!node) return;
+      if (node.kind === 'component') {
+        for (const [prop, value] of Object.entries(node.props)) {
+          if (value.type !== 'string') continue;
+          const text = draft.strings[value.key];
+          const key = `${id}.${prop}`;
+          if (text !== undefined && key !== value.key) draft.strings[key] = text;
+          value.key = key;
+        }
+      }
+      node.children.forEach(copy);
+    };
+    created.forEach(copy);
     onCreated?.(created);
   };
 
