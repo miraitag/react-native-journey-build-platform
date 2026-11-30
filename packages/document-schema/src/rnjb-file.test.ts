@@ -228,4 +228,15 @@ describe('journey components in the schema', () => {
     ];
     expect(ok(withComponents([card({ props: twice })]))).toBe(false);
   });
+
+  it('rejects a component id that repeats a screen id or another component id', () => {
+    const screenId = sampleDocument().screens[0]!.id;
+    expect(ok(withComponents([card({ id: screenId })]))).toBe(false);
+    expect(ok(withComponents([card(), card({ id: 'c1', name: 'Other' })]))).toBe(false);
+  });
+
+  it('rejects instances inside a component', () => {
+    const nodes = { r: view('r', { instanceOf: 'c1' }) };
+    expect(ok(withComponents([card({ nodes })]))).toBe(false);
+  });
 });

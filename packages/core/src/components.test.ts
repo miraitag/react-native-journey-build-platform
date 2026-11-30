@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { applyCommand, createDocument, insertNode, type CommandContext } from './commands.ts';
+import {
+  addConnection,
+  applyCommand,
+  createDocument,
+  duplicateScreen,
+  insertNode,
+  moveScreenOnBoard,
+  renameScreen,
+  setConnectionTarget,
+  setInitialScreen,
+  type CommandContext,
+} from './commands.ts';
 import { instancesOf, ownerOf } from './components.ts';
 import type { ComponentNode, RnjbDocument } from './entities.ts';
 import type { RnjbError } from './errors.ts';
@@ -79,6 +90,27 @@ describe('journey components', () => {
       expect.unreachable();
     } catch (error) {
       expect((error as RnjbError).code).toBe('RNJB-602');
+    }
+  });
+
+  it('screen-only commands throw RNJB-602 for a component id', () => {
+    const doc: RnjbDocument = {
+      ...docWithComponent(),
+      connections: [{ id: 'k1', fromScreenId: 's1', toScreenId: 's1', params: [] }],
+    };
+    const commands = [
+      setInitialScreen('c1'),
+      moveScreenOnBoard('c1', { x: 0, y: 0 }),
+      addConnection({ fromScreenId: 'c1', toScreenId: 's1', params: [] }),
+      addConnection({ fromScreenId: 's1', toScreenId: 'c1', params: [] }),
+      setConnectionTarget('k1', 'c1'),
+      duplicateScreen('c1', 'Copy'),
+      renameScreen('c1', 'x'),
+    ];
+    for (const command of commands) {
+      expect(() => applyCommand(doc, command, ctx)).toThrow(
+        expect.objectContaining({ code: 'RNJB-602' }),
+      );
     }
   });
 });

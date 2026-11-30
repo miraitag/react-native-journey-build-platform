@@ -90,6 +90,13 @@ export function createDocument(input: CreateDocumentInput, clock: ClockPort): Rn
 // Lookups
 // ---------------------------------------------------------------------------
 
+/** Screen-only commands refuse a component id. */
+function screenOf(draft: Draft<RnjbDocument>, screenId: string): Draft<Screen> {
+  const screen = draft.screens.find((candidate) => candidate.id === screenId);
+  if (!screen) throw new RnjbError('RNJB-602', { screenId });
+  return screen;
+}
+
 function nodeOf(screen: Draft<NodeOwner>, nodeId: string): Draft<DocumentNode> {
   const node = screen.nodes[nodeId];
   if (!node) throw new RnjbError('RNJB-601', { nodeId });
@@ -175,7 +182,7 @@ export const duplicateScreen =
     onCreated?: (screenId: string) => void,
   ): Command =>
   (draft, { ids }) => {
-    const source = ownerOf(draft, screenId);
+    const source = screenOf(draft, screenId);
     const newId = ids.next();
     const mapped = new Map<string, string>();
     for (const id of Object.keys(source.nodes)) mapped.set(id, ids.next());
@@ -209,7 +216,7 @@ export const duplicateScreen =
 export const renameScreen =
   (screenId: string, name: string): Command =>
   (draft) => {
-    ownerOf(draft, screenId).name = name;
+    screenOf(draft, screenId).name = name;
   };
 
 export const removeScreen =
@@ -233,14 +240,14 @@ export const removeScreen =
 export const setInitialScreen =
   (screenId: string): Command =>
   (draft) => {
-    ownerOf(draft, screenId);
+    screenOf(draft, screenId);
     draft.board.initialScreenId = screenId;
   };
 
 export const moveScreenOnBoard =
   (screenId: string, position: BoardPosition): Command =>
   (draft) => {
-    ownerOf(draft, screenId);
+    screenOf(draft, screenId);
     draft.board.positions[screenId] = position;
   };
 
@@ -473,8 +480,8 @@ export const setSpacing =
 export const addConnection =
   (connection: Omit<Connection, 'id'>): Command =>
   (draft, { ids }) => {
-    ownerOf(draft, connection.fromScreenId);
-    ownerOf(draft, connection.toScreenId);
+    screenOf(draft, connection.fromScreenId);
+    screenOf(draft, connection.toScreenId);
     draft.connections.push({ ...connection, id: ids.next() });
   };
 
@@ -488,7 +495,7 @@ export const setConnectionTarget =
   (connectionId: string, toScreenId: string): Command =>
   (draft) => {
     const connection = connectionOf(draft, connectionId);
-    ownerOf(draft, toScreenId);
+    screenOf(draft, toScreenId);
     connection.toScreenId = toScreenId;
   };
 

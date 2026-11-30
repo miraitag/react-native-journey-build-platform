@@ -248,7 +248,11 @@ export const componentSchema: z.ZodType<JourneyComponent> = z
     const names = new Set<string>();
     component.props.forEach((prop, index) => {
       if (names.has(prop.name)) {
-        ctx.addIssue({ code: 'custom', path: ['props', index, 'name'], message: 'RNJB-609' });
+        ctx.addIssue({
+          code: 'custom',
+          path: ['props', index, 'name'],
+          message: 'Repeated prop name',
+        });
       }
       names.add(prop.name);
     });
@@ -373,9 +377,24 @@ export const documentSchema: z.ZodType<RnjbDocument> = z
     const names = new Set<string>();
     components.forEach((component, index) => {
       if (names.has(component.name)) {
-        ctx.addIssue({ code: 'custom', path: ['components', index, 'name'], message: 'RNJB-609' });
+        ctx.addIssue({
+          code: 'custom',
+          path: ['components', index, 'name'],
+          message: 'Repeated component name',
+        });
       }
       names.add(component.name);
+    });
+    const seen = new Set(document.screens.map((screen) => screen.id));
+    components.forEach((component, index) => {
+      if (seen.has(component.id)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['components', index, 'id'],
+          message: 'Id already used by a screen or component',
+        });
+      }
+      seen.add(component.id);
     });
     const owners = [
       ...document.screens.map((owner, index) => ({
@@ -390,6 +409,13 @@ export const documentSchema: z.ZodType<RnjbDocument> = z
       for (const [key, node] of Object.entries(owner.nodes)) {
         if (node.kind !== 'component') continue;
         if (node.instanceOf !== undefined) {
+          if (inside) {
+            ctx.addIssue({
+              code: 'custom',
+              path: [...path, 'nodes', key, 'instanceOf'],
+              message: 'Components cannot contain instances',
+            });
+          }
           if (!componentIds.has(node.instanceOf)) {
             ctx.addIssue({
               code: 'custom',
@@ -401,7 +427,7 @@ export const documentSchema: z.ZodType<RnjbDocument> = z
             ctx.addIssue({
               code: 'custom',
               path: [...path, 'nodes', key, 'children'],
-              message: 'RNJB-601',
+              message: 'An instance has no children',
             });
           }
         }
@@ -410,7 +436,7 @@ export const documentSchema: z.ZodType<RnjbDocument> = z
             ctx.addIssue({
               code: 'custom',
               path: [...path, 'nodes', key, 'props', name],
-              message: 'RNJB-609',
+              message: 'Prop binding names no declared prop',
             });
           }
         }
