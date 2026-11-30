@@ -335,7 +335,6 @@ function emitNode(
   }
 
   if (node.instanceOf !== undefined) {
-    // shortcut: the instance's own layout and spacing are not written, a component takes no style.
     const target = imports.component(node.instanceOf);
     if (!target) {
       missing.push({ kind: 'component', screen: screen.name, name: node.name ?? node.id });
@@ -346,7 +345,11 @@ function emitNode(
       .map(([name, value]): [string, string] => [name, propOf(name, value, imports)])
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([, attr]) => attr);
-    return `${pad}<${[target.name, ...attrs].join(' ')} />`;
+    // The instance's own layout and spacing go to a wrapping View: a component takes no style.
+    const style = styleOf(node, imports);
+    if (style.length === 0) return `${pad}<${[target.name, ...attrs].join(' ')} />`;
+    imports.add('react-native', 'View');
+    return `${pad}<View style={styles.${styles.add(node, style)}}>\n${pad}  <${[target.name, ...attrs].join(' ')} />\n${pad}</View>`;
   }
 
   const { component, package: pkg } = node.ref;
@@ -976,8 +979,17 @@ export function emitProject(
         ? `${folders.screens}/components`
         : `${folders.screens}/${slugs.get(only as string)}/components`;
     const file = kebab(component.name);
+    const target = `${dir}/${file}/${file}.tsx`;
+    if ([...componentPaths.values()].some((other) => other.component === target)) {
+      missing.push({
+        kind: 'component',
+        screen: component.name,
+        name: `${target} (file name taken)`,
+      });
+      continue;
+    }
     componentPaths.set(component.id, {
-      component: `${dir}/${file}/${file}.tsx`,
+      component: target,
       props: `${dir}/${file}/${file}${suffix.props ?? '.props.ts'}`,
     });
   }

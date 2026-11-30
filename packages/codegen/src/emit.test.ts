@@ -677,6 +677,57 @@ describe('journey components', () => {
     );
   });
 
+  it('wraps an instance that has its own spacing in a View, and only then', () => {
+    const document = withComponent(['a', 'b']);
+    const [first, second] = document.screens as [Screen, Screen];
+    const instance = first.nodes['ia'] as ComponentNode;
+    const styled: RnjbDocument = {
+      ...document,
+      screens: [
+        {
+          ...first,
+          nodes: {
+            ...first.nodes,
+            ia: { ...instance, spacing: { margin: { top: { type: 'literal', value: 8 } } } },
+          },
+        },
+        second,
+        ...document.screens.slice(2),
+      ],
+    };
+    const { files, screenFiles } = emitProject(styled, defaultProfile);
+    const one = read(files, screenFiles[first.id]?.screen);
+    expect(one).toMatch(/<View style=\{styles\.\w+\}>\s*<OfferCard [^>]*\/>\s*<\/View>/);
+    expect(one).toContain('marginTop: 8');
+    const two = read(files, screenFiles[second.id]?.screen);
+    expect(two).toContain('<OfferCard title="Otro" />');
+    // The wrapper is the only difference: the unstyled instance adds no View.
+    const views = (code: string) => code.match(/<View\b/g)?.length ?? 0;
+    expect(views(one)).toBe(views(two) + 1);
+  });
+
+  it('lists components whose file names collide instead of overwriting one', () => {
+    const document = withComponent(['a']);
+    const component = document.components?.[0] as JourneyComponent;
+    const clash: RnjbDocument = {
+      ...document,
+      components: [component, { ...component, id: 'c2', name: 'OFferCard' }],
+    };
+    const first = clash.screens[0] as Screen;
+    const root = first.nodes[first.rootId] as ComponentNode;
+    clash.screens[0] = {
+      ...first,
+      nodes: {
+        ...first.nodes,
+        ic2: { ...(first.nodes['ia'] as ComponentNode), id: 'ic2', instanceOf: 'c2' },
+        [first.rootId]: { ...root, children: [...root.children, 'ic2'] },
+      },
+    };
+    const result = emitProject(clash, defaultProfile);
+    expect(result.missing.some((entry) => entry.kind === 'component')).toBe(true);
+    expect(Object.keys(result.componentFiles)).toEqual(['c1']);
+  });
+
   it('does not export a component without instances', () => {
     const result = emitProject(withComponent([]), defaultProfile);
     expect(result.componentFiles).toEqual({});
