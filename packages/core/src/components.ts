@@ -12,7 +12,7 @@ import { RnjbError } from './errors.ts';
 import { insertNode, type Command } from './commands.ts';
 import { extractFragment, wrapNodes } from './fragment.ts';
 import { isResultName } from './logic.ts';
-import { toPascalCase } from './naming.ts';
+import { escapeRegExp, toPascalCase } from './naming.ts';
 
 /** What commands edit: a screen, or a component (a screen without `states`). */
 export type NodeOwner = Omit<Screen, 'states'>;
@@ -141,13 +141,33 @@ export const createComponent =
     >;
     if (hasInstance(fragment.nodes)) throw invalid('nesting', name);
     const root = fragment.nodes[rootId] as DocumentNode;
+    // A component cannot read screen scope: each such binding becomes a prop of the component.
+    const exposed: ComponentProp[] = [];
+    const values: Record<string, PropValue> = {};
+    for (const node of Object.values(fragment.nodes)) {
+      if (node.kind !== 'component') continue;
+      for (const [key, value] of Object.entries(node.props)) {
+        if (value.type !== 'binding' || value.source === 'prop') continue;
+        let prop = key;
+        for (let n = 2; exposed.some((p) => p.name === prop); n += 1) prop = `${key}${n}`;
+        exposed.push({ name: prop, type: propType(value) });
+        values[prop] = value;
+        node.props[key] = propBinding(prop);
+      }
+    }
+    for (const form of draft.forms) {
+      if (form.screenId !== ownerId) continue;
+      for (const field of form.fields) {
+        if (field.nodeId && field.nodeId in fragment.nodes) delete field.nodeId;
+      }
+    }
     const componentId = context.ids.next();
     const instanceId = context.ids.next();
     const instance: ComponentNode = {
       id: instanceId,
       kind: 'component',
       ref: root.kind === 'component' ? root.ref : VIEW,
-      props: {},
+      props: values,
       instanceOf: componentId,
       children: [],
       layout: root.kind === 'component' ? root.layout : {},
@@ -171,7 +191,7 @@ export const createComponent =
       rootId,
       nodes: fragment.nodes,
       logic: { hooks: [], blocks: [] },
-      props: [],
+      props: exposed,
     });
     onCreated?.(componentId, instanceId);
   };
@@ -313,6 +333,21 @@ export const renameComponentProp =
         }
       }
     }
+    const word = new RegExp(`(?<![\\w$.])${escapeRegExp(from)}\\b`, 'g');
+    const rename = (text: string) => text.replace(word, to);
+    for (const hook of component.logic.hooks) {
+      for (const [key, value] of Object.entries(hook.bindings)) hook.bindings[key] = rename(value);
+      if (hook.body) hook.body.source = rename(hook.body.source);
+    }
+    for (const block of component.logic.blocks) block.source = rename(block.source);
+    for (const node of Object.values(component.nodes)) {
+      if (node.kind === 'code') node.code.source = rename(node.code.source);
+      else {
+        for (const value of Object.values(node.props)) {
+          if (value.type === 'expression') value.code = rename(value.code);
+        }
+      }
+    }
     for (const instance of instanceNodes(draft, componentId)) {
       const value = instance.props[from];
       if (value === undefined) continue;
@@ -337,6 +372,10 @@ export const detachInstance =
       throw new RnjbError('RNJB-601', { nodeId });
     }
     const component = componentOf(draft, instance.instanceOf);
+    // Its hooks and blocks would be lost: the user moves them to the screen first.
+    if (component.logic.hooks.length > 0 || component.logic.blocks.length > 0) {
+      throw invalid('logic', component.name);
+    }
     const copy = copyTree(
       JSON.parse(JSON.stringify(component.nodes)) as Record<string, DocumentNode>,
       component.rootId,

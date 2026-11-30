@@ -308,4 +308,68 @@ describe('component commands', () => {
     expect(doc.screens[0]?.logic.hooks).toEqual([]);
     expect(doc.components?.[0]?.logic.hooks.map((h) => h.id)).toEqual(['h1']);
   });
+
+  it('binds screen scope into props when creating a component', () => {
+    const doc0 = screenDoc();
+    const binding = { type: 'binding' as const, source: 'uiState' as const, path: 'title' };
+    const screen = doc0.screens[0]!;
+    screen.nodes.b = view('b', { props: { children: binding } });
+    doc0.forms = [
+      {
+        id: 'f',
+        screenId: 's1',
+        name: 'F',
+        dynamic: false,
+        fields: [
+          { id: 'ff', name: 'x', type: 'string', required: false, messages: {}, nodeId: 'b' },
+        ],
+      },
+    ];
+    let ids: [string, string] = ['', ''];
+    const doc = applyCommand(
+      doc0,
+      createComponent('s1', ['a'], 'Card', (c, i) => (ids = [c, i])),
+      cx,
+    ).document;
+    const comp = doc.components?.find((c) => c.id === ids[0]);
+    expect(comp?.props).toEqual([{ name: 'children', type: 'unknown' }]);
+    expect((comp?.nodes.b as ComponentNode).props.children).toEqual({
+      type: 'binding',
+      source: 'prop',
+      path: 'children',
+    });
+    expect((doc.screens[0]?.nodes[ids[1]] as ComponentNode).props.children).toEqual(binding);
+    expect(doc.forms[0]?.fields[0]).not.toHaveProperty('nodeId');
+  });
+
+  it('renaming a prop rewrites the component code', () => {
+    const doc0 = screenDoc();
+    const c = doc0.components![0]!;
+    c.props = [{ name: 'title', type: 'string' }];
+    c.logic.hooks = [
+      {
+        id: 'hm',
+        hook: 'useMemo',
+        library: 'react',
+        version: '1',
+        bindings: {},
+        dependencies: [],
+        body: { language: 'ts', source: '() => title.length + a.title', imports: [] },
+      },
+    ];
+    const doc = applyCommand(doc0, renameComponentProp('c1', 'title', 'heading'), cx).document;
+    expect(doc.components?.[0]?.logic.hooks[0]?.body?.source).toBe(
+      '() => heading.length + a.title',
+    );
+  });
+
+  it('detaching a component with logic is refused', () => {
+    const doc0 = screenDoc();
+    doc0.components![0]!.logic.hooks = [
+      { id: 'hm', hook: 'useMemo', library: 'react', version: '1', bindings: {}, dependencies: [] },
+    ];
+    expect(() => applyCommand(doc0, detachInstance('s1', 'i1'), cx)).toThrow(
+      expect.objectContaining({ code: 'RNJB-609' }),
+    );
+  });
 });
