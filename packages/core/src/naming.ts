@@ -97,3 +97,7 @@ export function slugPrefixesFromTemplates(templates: Iterable<string>): string[]
 
 /** `text` as a literal inside a regular expression. */
 export const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Whether `text` reads `name`: a whole word, and not a property (`a.name`). */
+export const readsName = (text: string, name: string): boolean =>
+  new RegExp(`(?<![\\w$.])${escapeRegExp(name)}\\b`).test(text);

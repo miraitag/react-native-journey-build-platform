@@ -11,8 +11,8 @@ import type {
 import { RnjbError } from './errors.ts';
 import { insertNode, type Command } from './commands.ts';
 import { extractFragment, wrapNodes } from './fragment.ts';
-import { isResultName } from './logic.ts';
-import { escapeRegExp, toPascalCase } from './naming.ts';
+import { hookArguments, hookNames, hookVariables, isResultName, setterOf } from './logic.ts';
+import { escapeRegExp, readsName, toPascalCase } from './naming.ts';
 
 /** What commands edit: a screen, or a component (a screen without `states`). */
 export type NodeOwner = Omit<Screen, 'states'>;
@@ -145,10 +145,18 @@ export const createComponent =
     // A component cannot read screen scope: each such binding becomes a prop of the component.
     const exposed: ComponentProp[] = [];
     const values: Record<string, PropValue> = {};
+    // Hook results read by an expression travel the same way: the screen keeps the hook.
+    const screenNames = [...hookVariables(screen).values()].flatMap((variable) => [
+      variable,
+      setterOf(variable),
+    ]);
+    const readsScreen = (value: PropValue) =>
+      value.type === 'expression' && screenNames.some((name) => readsName(value.code, name));
     for (const node of Object.values(fragment.nodes)) {
       if (node.kind !== 'component') continue;
       for (const [key, value] of Object.entries(node.props)) {
-        if (value.type !== 'binding' || value.source === 'prop') continue;
+        const scoped = value.type === 'binding' && value.source !== 'prop';
+        if (!scoped && !readsScreen(value)) continue;
         let prop = key;
         for (let n = 2; exposed.some((p) => p.name === prop); n += 1) prop = `${key}${n}`;
         exposed.push({ name: prop, type: propType(value) });
@@ -447,6 +455,27 @@ export const moveHookToOwner =
     ) {
       throw new RnjbError('RNJB-603', { hookId });
     }
-    from.logic.hooks = from.logic.hooks.filter((candidate) => candidate.id !== hookId);
+    // The source would keep reading names that no longer exist there.
+    const names = hookNames(from, hookId);
+    const others = from.logic.hooks.filter((candidate) => candidate.id !== hookId);
+    const texts = [
+      ...Object.values(from.nodes).flatMap((node) =>
+        node.kind === 'code'
+          ? [node.code.source]
+          : Object.values(node.props).flatMap((value) =>
+              value.type === 'expression'
+                ? [value.code]
+                : value.type === 'binding'
+                  ? [value.path]
+                  : [],
+            ),
+      ),
+      ...from.logic.blocks.map((block) => block.source),
+      ...others.flatMap((other) => [...hookArguments(other), other.body?.source ?? '']),
+    ];
+    if (names.some((name) => texts.some((text) => readsName(text, name)))) {
+      throw new RnjbError('RNJB-603', { hookId });
+    }
+    from.logic.hooks = others;
     to.logic.hooks.push(hook);
   };

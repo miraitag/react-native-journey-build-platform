@@ -191,6 +191,14 @@ export const isStateHook = (hook: HookUsage): boolean =>
 export const setterOf = (variable: string): string =>
   `set${variable.charAt(0).toUpperCase()}${variable.slice(1)}`;
 
+/** The names a hook leaves in its owner's scope: its result variable and, for state, its setter. */
+export function hookNames(owner: Pick<Screen, 'logic'>, hookId: string): string[] {
+  const variable = hookVariables(owner).get(hookId);
+  const hook = owner.logic.hooks.find((candidate) => candidate.id === hookId);
+  if (!variable || !hook) return [];
+  return isStateHook(hook) ? [variable, setterOf(variable)] : [variable];
+}
+
 /** Argument values in call order: `argOrder` first, then any binding it does not list. */
 export const hookArguments = (hook: HookUsage): string[] =>
   [...new Set([...(hook.argOrder ?? []), ...Object.keys(hook.bindings)])]

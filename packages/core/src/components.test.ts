@@ -383,6 +383,89 @@ describe('component commands', () => {
     expect(doc.forms[0]?.fields[0]).not.toHaveProperty('nodeId');
   });
 
+  it('turns expressions reading a screen hook into props of the component', () => {
+    const doc0 = screenDoc();
+    const screen = doc0.screens[0]!;
+    screen.logic.hooks = [
+      {
+        id: 'h1',
+        hook: 'useState',
+        name: 'open',
+        library: 'react',
+        version: '1',
+        bindings: {},
+        dependencies: [],
+      },
+    ];
+    screen.nodes.b = view('b', {
+      props: {
+        visible: { type: 'expression', code: 'open' },
+        onPress: { type: 'expression', code: '() => setOpen(true)' },
+        label: { type: 'expression', code: 'route.open' },
+      },
+    });
+    let ids: [string, string] = ['', ''];
+    const doc = applyCommand(
+      doc0,
+      createComponent('s1', ['a'], 'Card', (c, i) => (ids = [c, i])),
+      cx,
+    ).document;
+    const comp = doc.components?.find((c) => c.id === ids[0]);
+    expect(comp?.props.map((p) => p.name).sort()).toEqual(['onPress', 'visible']);
+    const inner = (comp?.nodes.b as ComponentNode).props;
+    expect(inner.visible).toEqual({ type: 'binding', source: 'prop', path: 'visible' });
+    expect(inner.label).toEqual({ type: 'expression', code: 'route.open' });
+    const instance = doc.screens[0]?.nodes[ids[1]] as ComponentNode;
+    expect(instance.props.visible).toEqual({ type: 'expression', code: 'open' });
+    expect(instance.props.onPress).toEqual({ type: 'expression', code: '() => setOpen(true)' });
+  });
+
+  it('a hook cannot move while its screen still reads its result', () => {
+    const useState = (id: string, name: string, extra = {}) => ({
+      id,
+      hook: 'useState',
+      name,
+      library: 'react',
+      version: '1',
+      bindings: {},
+      dependencies: [],
+      ...extra,
+    });
+    const reads = (patch: (screen: RnjbDocument['screens'][number]) => void) => {
+      const doc0 = screenDoc();
+      const screen = doc0.screens[0]!;
+      screen.logic.hooks = [useState('h1', 'open')];
+      patch(screen);
+      return () => applyCommand(doc0, moveHookToOwner('s1', 'h1', 'c1'), cx);
+    };
+    const refused = expect.objectContaining({ code: 'RNJB-603' });
+    expect(
+      reads((s) => {
+        s.nodes.b = view('b', { props: { x: { type: 'expression', code: 'open' } } });
+      }),
+    ).toThrow(refused);
+    expect(
+      reads((s) => {
+        s.nodes.b = view('b', { props: { x: { type: 'expression', code: '() => setOpen(1)' } } });
+      }),
+    ).toThrow(refused);
+    expect(
+      reads((s) => {
+        s.logic.blocks = [{ id: 'k', source: 'const x = open;', imports: [] }] as never;
+      }),
+    ).toThrow(refused);
+    expect(
+      reads((s) => {
+        s.logic.hooks.push(useState('h2', 'other', { bindings: { initial: 'open' } }));
+      }),
+    ).toThrow(refused);
+    expect(
+      reads((s) => {
+        s.nodes.b = view('b', { props: { x: { type: 'expression', code: 'route.open' } } });
+      }),
+    ).not.toThrow();
+  });
+
   it('renaming a prop rewrites the component code', () => {
     const doc0 = screenDoc();
     const c = doc0.components![0]!;
