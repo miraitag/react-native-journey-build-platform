@@ -818,7 +818,7 @@ const TS_PROP_TYPES = {
 
 function emitComponentProps(component: JourneyComponent): string {
   const body = component.props
-    .map((prop) => `  ${keyOf(prop.name)}: ${TS_PROP_TYPES[prop.type]};`)
+    .map((prop) => `  ${keyOf(prop.name)}?: ${TS_PROP_TYPES[prop.type]};`)
     .join('\n');
   return `export interface ${component.name}Props {\n${body}\n}\n`;
 }

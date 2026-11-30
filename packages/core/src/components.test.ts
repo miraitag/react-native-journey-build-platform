@@ -210,7 +210,11 @@ describe('component commands', () => {
     expect(comp).toMatchObject({ name: 'Card', rootId: 'a', props: [] });
     expect(Object.keys(comp?.nodes ?? {}).sort()).toEqual(['a', 'b']);
     const inst = doc.screens[0]?.nodes[ids[1]] as ComponentNode;
-    expect(inst).toMatchObject({ instanceOf: ids[0], children: [], layout: { flex: 1 } });
+    expect(inst).toMatchObject({ instanceOf: ids[0], children: [], layout: {}, spacing: {} });
+    expect(comp?.nodes.a).toMatchObject({
+      layout: { flex: 1 },
+      spacing: { gap: { type: 'literal', value: 4 } },
+    });
     expect(doc.screens[0]?.nodes.sr?.children).toEqual([ids[1], 'i1']);
     expect(doc.screens[0]?.nodes.a).toBeUndefined();
   });
@@ -288,6 +292,7 @@ describe('component commands', () => {
     chip.props.title = { type: 'string', key: 'shared' };
     base.strings.shared = 'Hello';
     const doc = applyCommand(base, exposeProp('c1', 't', 'title', 'title'), cx).document;
+    expect(doc.components?.[0]?.props).toEqual([{ name: 'title', type: 'string' }]);
     const values = ['i1', 'i2'].map((id) => {
       const node = doc.screens.flatMap((s) => Object.values(s.nodes)).find((x) => x.id === id);
       return (node as ComponentNode).props.title;

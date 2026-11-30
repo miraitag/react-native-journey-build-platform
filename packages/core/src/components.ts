@@ -101,7 +101,7 @@ function copyTree(
 const hasInstance = (nodes: Record<string, DocumentNode>): boolean =>
   Object.values(nodes).some((node) => node.kind === 'component' && node.instanceOf !== undefined);
 
-/** An instance node looking like the component's root. */
+/** An instance node of the component, with the root's ref and no style of its own. */
 function instanceOfComponent(component: JourneyComponent, id: string): ComponentNode {
   const root = component.nodes[component.rootId];
   const base = root?.kind === 'component' ? root : undefined;
@@ -112,8 +112,9 @@ function instanceOfComponent(component: JourneyComponent, id: string): Component
     props: {},
     instanceOf: component.id,
     children: [],
-    layout: JSON.parse(JSON.stringify(base?.layout ?? {})) as ComponentNode['layout'],
-    spacing: JSON.parse(JSON.stringify(base?.spacing ?? {})) as ComponentNode['spacing'],
+    // The instance's own style is an outer wrapper; the component root keeps its own.
+    layout: {},
+    spacing: {},
   };
 }
 
@@ -170,8 +171,8 @@ export const createComponent =
       props: values,
       instanceOf: componentId,
       children: [],
-      layout: root.kind === 'component' ? root.layout : {},
-      spacing: root.kind === 'component' ? root.spacing : {},
+      layout: {},
+      spacing: {},
       ...(root.kind === 'component' && root.slot ? { slot: root.slot } : {}),
       ...(root.name ? { name: root.name } : {}),
     };
@@ -266,6 +267,7 @@ function propType(value: PropValue | undefined): ComponentProp['type'] {
     const type = typeof value.value;
     if (type === 'string' || type === 'number' || type === 'boolean') return type;
   }
+  if (value?.type === 'string') return 'string';
   return value?.type === 'binding' && value.source === 'handler' ? 'function' : 'unknown';
 }
 

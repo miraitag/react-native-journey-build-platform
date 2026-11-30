@@ -634,7 +634,7 @@ describe('journey components', () => {
       'src/private/presentation/screens/inicio/components/offer-card/offer-card.props.ts',
     );
     expect(read(result.files, where?.props)).toContain(
-      'export interface OfferCardProps {\n  title: string;\n  onPress: () => void;\n}',
+      'export interface OfferCardProps {\n  title?: string;\n  onPress?: () => void;\n}',
     );
     const component = read(result.files, where?.component);
     expect(component).toContain('export const OfferCard = ({ onPress, title }: OfferCardProps) =>');
@@ -704,6 +704,31 @@ describe('journey components', () => {
     // The wrapper is the only difference: the unstyled instance adds no View.
     const views = (code: string) => code.match(/<View\b/g)?.length ?? 0;
     expect(views(one)).toBe(views(two) + 1);
+  });
+
+  it('the root padding is written once: the instance adds none of its own', () => {
+    const document = withComponent(['a']);
+    const component = document.components?.[0] as JourneyComponent;
+    const padded: RnjbDocument = {
+      ...document,
+      components: [
+        {
+          ...component,
+          nodes: {
+            ...component.nodes,
+            r: view('r', {
+              children: ['t'],
+              spacing: { padding: { top: { type: 'literal', value: 16 } } },
+            }),
+          },
+        },
+      ],
+    };
+    const result = emitProject(padded, defaultProfile);
+    const first = padded.screens[0] as Screen;
+    expect(read(result.files, result.screenFiles[first.id]?.screen)).not.toContain('paddingTop');
+    const code = read(result.files, result.componentFiles['c1']?.component);
+    expect(code.match(/paddingTop: 16/g)).toHaveLength(1);
   });
 
   it('lists components whose file names collide instead of overwriting one', () => {
