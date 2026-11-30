@@ -3,6 +3,7 @@ import {
   CircleAlert,
   Columns3,
   Download,
+  FileDown,
   LayoutTemplate,
   Moon,
   PanelLeft,
@@ -24,7 +25,7 @@ import { MOD, useDialogs } from '../app/dialogs-store.ts';
 import { reportError } from '../app/report-error.ts';
 import { useDevices, osVersionOf } from '../services/device-store.ts';
 import { useService } from '../services/service-store.ts';
-import { saveFile } from '../app/persistence.ts';
+import { downloadDocument, saveFile } from '../app/persistence.ts';
 import {
   canEdit,
   isDraftPending,
@@ -432,6 +433,11 @@ export function TopBar({
             onClick={() => void saveAsTemplate(tab)}
           />
         )}
+        <IconButton
+          label={i18n.t('editor.topbar.downloadRnjb')}
+          icon={<FileDown size={15} />}
+          onClick={() => void downloadDocument(tab.id)}
+        />
 
         {online && canExport(defaultProfile) ? (
           <Button

@@ -119,6 +119,18 @@ const textValue = (value: PropValue): PropValue | undefined =>
 function propValue(expr: ts.Expression): PropValue {
   const value = literal(expr);
   if (value !== undefined) return { type: 'literal', value };
+  // `form.watch('email')`: the value of a form field, as the exporter writes it.
+  if (
+    ts.isCallExpression(expr) &&
+    expr.arguments.length === 1 &&
+    ts.isStringLiteralLike(expr.arguments[0] as ts.Expression) &&
+    chain(expr.expression)?.join('.') === 'form.watch'
+  )
+    return {
+      type: 'binding',
+      source: 'form',
+      path: (expr.arguments[0] as ts.StringLiteralLike).text,
+    };
   const path = chain(expr);
   if (path && path.length >= 2) {
     const [root, ...rest] = path as [string, ...string[]];
@@ -241,6 +253,12 @@ function parseScreenNodes(
     return id;
   };
 
+  const unwrap = (node: ts.Node): ts.Node => {
+    let current = node;
+    while (ts.isParenthesizedExpression(current)) current = current.expression;
+    return current;
+  };
+
   const element = (jsx: JsxNode): string => {
     const opening = ts.isJsxElement(jsx) ? jsx.openingElement : jsx;
     const tag = opening.tagName.getText();
@@ -248,14 +266,18 @@ function parseScreenNodes(
     const pkg = packages.get(tag);
     if (pkg) used[pkg] = libraries[pkg] ?? '*';
     const props: Record<string, PropValue> = {};
+    const slotted: string[] = [];
     let layout: Layout = {};
     let spacing: Spacing = {};
     for (const attribute of opening.attributes.properties) {
       if (!ts.isJsxAttribute(attribute)) continue;
       const name = attribute.name.getText();
       const init = attribute.initializer;
-      const styleExpr =
-        name === 'style' && init && ts.isJsxExpression(init) ? init.expression : undefined;
+      // A ScrollView's `contentContainerStyle` holds the layout of its children (see emit).
+      const styleProp =
+        name === 'style' ||
+        (name === 'contentContainerStyle' && tag === 'ScrollView' && pkg === 'react-native');
+      const styleExpr = styleProp && init && ts.isJsxExpression(init) ? init.expression : undefined;
       const styleObject =
         styleExpr && ts.isObjectLiteralExpression(styleExpr)
           ? styleExpr
@@ -263,13 +285,35 @@ function parseScreenNodes(
             ? sheet.get(styleExpr.name.text)
             : undefined;
       if (styleObject) {
-        ({ layout, spacing } = readStyle(styleObject));
+        const read = readStyle(styleObject);
+        layout = { ...layout, ...read.layout };
+        spacing = {
+          ...spacing,
+          ...read.spacing,
+          ...(spacing.padding || read.spacing.padding
+            ? { padding: { ...spacing.padding, ...read.spacing.padding } }
+            : {}),
+          ...(spacing.margin || read.spacing.margin
+            ? { margin: { ...spacing.margin, ...read.spacing.margin } }
+            : {}),
+        };
       } else if (!init) props[name] = { type: 'literal', value: true };
       else if (ts.isStringLiteral(init)) props[name] = { type: 'literal', value: init.text };
-      else if (ts.isJsxExpression(init) && init.expression)
-        props[name] = propValue(init.expression);
+      else if (ts.isJsxExpression(init) && init.expression) {
+        // `icon={<Icon />}` and `icon={() => <Icon />}`: a node that fills the prop (a slot).
+        const inner = unwrap(init.expression);
+        const body =
+          ts.isArrowFunction(inner) && inner.parameters.length === 0 ? unwrap(inner.body) : inner;
+        if (isJsx(body)) {
+          const childId = element(body);
+          const child = nodes[childId];
+          if (child?.kind === 'component')
+            child.slot = { prop: name, ...(body === inner ? {} : { component: true as const }) };
+          slotted.push(childId);
+        } else props[name] = propValue(init.expression);
+      }
     }
-    const children: string[] = [];
+    const children: string[] = [...slotted];
     if (ts.isJsxElement(jsx)) {
       const meaningful = jsx.children.filter(
         (child) =>

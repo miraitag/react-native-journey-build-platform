@@ -25,7 +25,12 @@ import { listDevicesPacks } from './devices.ts';
 import { listBlocksPacks, listHooksPacks } from './hooks-packs.ts';
 import { readRemoteFile, syncRemote } from './remote-sync.ts';
 import { compileLibrary } from './bundle.ts';
-import { applyDocumentExport, planDocumentExport, runChecks } from './export.ts';
+import {
+  applyDocumentExport,
+  planDocumentExport,
+  previewDocumentExport,
+  runChecks,
+} from './export.ts';
 import { importRepository } from './import.ts';
 import { securityHook } from './security.ts';
 import type { SettingsStore } from './settings-store.ts';
@@ -76,6 +81,7 @@ const exportBase = {
   scope: z.enum(['project', 'src']).default('project'),
 };
 const exportPlanBody = z.object(exportBase);
+const exportPreviewBody = z.object({ document: exportBase.document });
 const exportApplyBody = z.object({
   ...exportBase,
   files: z.record(z.string().max(1024), z.string()),
@@ -142,7 +148,14 @@ export function buildServer(options: ServerOptions): FastifyInstance {
       return reply
         .code(status)
         .send({ error: { code: 'RNJB-405', severity: 'error', params: {} } });
-    return reply.code(500).send({ error: { code: 'RNJB-401', severity: 'error', params: {} } });
+    // Not "unavailable" (RNJB-401): the service answered, and the cause is what helps to fix it.
+    return reply.code(500).send({
+      error: {
+        code: 'RNJB-407',
+        severity: 'error',
+        params: { message: error instanceof Error ? error.message : String(error) },
+      },
+    });
   });
 
   app.get('/v1/health', async () => ({ ok: true, version: PLATFORM_VERSION }));
@@ -278,18 +291,23 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     return result.value;
   });
 
-  /** The team's dependency template from `rnjb.team.json`, when there is a workspace (§7.6). */
+  /**
+   * The team's dependency template from `rnjb.team.json` (§7.6) and the library packs, whose
+   * `formBinding` says how each control takes a form field, when there is a workspace.
+   */
   const emitOptions = async (): Promise<EmitOptions> => {
-    const text = await currentWorkspace()
-      .then((ws) => ws.read('rnjb.team.json'))
-      .catch(() => undefined);
-    if (text === undefined) return {};
+    const ws = await currentWorkspace().catch(() => undefined);
+    if (!ws) return {};
+    const { packs: libraries } = await listLibraryPacks(ws);
+    const text = await ws.read('rnjb.team.json').catch(() => undefined);
+    if (text === undefined) return { libraries };
     // An invalid team file is reported: exporting without the team's dependencies would be silent.
     const team = parseTeamConfig(text);
     if (!team.ok) throw team.error;
-    return team.value.dependencyTemplate
-      ? { dependencyTemplate: team.value.dependencyTemplate }
-      : {};
+    return {
+      libraries,
+      ...(team.value.dependencyTemplate && { dependencyTemplate: team.value.dependencyTemplate }),
+    };
   };
 
   /** Export folder: an existing one, or a new one inside the browse root (§16.2). */
@@ -306,6 +324,12 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     await fs.mkdir(directory);
     return fs.realpath(directory);
   };
+
+  /** The code an export would generate, to show in the editor where each hook lands. */
+  app.post('/v1/export/preview', async (request) => {
+    const body = parse(exportPreviewBody, request.body);
+    return previewDocumentExport(body.document, await emitOptions());
+  });
 
   /** What an export would do, file by file, without writing anything (§16.3). */
   app.post('/v1/export/plan', async (request) => {

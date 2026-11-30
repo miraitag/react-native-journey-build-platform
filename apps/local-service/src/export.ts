@@ -14,11 +14,12 @@ import {
   type ExportPlanResult,
   type ExportScope,
   type EmitOptions,
+  type EmitResult,
   type Files,
   type MissingCodec,
 } from '@rnjb/codegen';
 import { PLATFORM_VERSION, RnjbError, escapeRegExp, type RnjbDocument } from '@rnjb/core';
-import { sha256Hex } from '@rnjb/document-schema';
+import { serializeRnjb, sha256Hex } from '@rnjb/document-schema';
 import { BUILT_IN_PROFILES } from '@rnjb/profiles';
 import type { ProfilePack } from '@rnjb/pack-schema';
 import { resolveInside, writeFileAtomic } from './paths.ts';
@@ -62,15 +63,32 @@ const generate = async (
   scope: ExportScope,
   target?: string,
   options: EmitOptions = {},
-): Promise<{ files: Files; missing: MissingCodec[]; profile: ProfilePack }> => {
+): Promise<{
+  files: Files;
+  missing: MissingCodec[];
+  profile: ProfilePack;
+  screenFiles: EmitResult['screenFiles'];
+}> => {
   const profile = profileFor(document);
-  const { files, missing } = emitProject(document, profile, options);
+  const { files, missing, screenFiles } = emitProject(document, profile, options);
   const kept =
     scope === 'src'
       ? Object.fromEntries(Object.entries(files).filter(([path]) => path.startsWith('src/')))
       : files;
-  return { files: await format(kept, target), missing, profile };
+  return { files: await format(kept, target), missing, profile, screenFiles };
 };
+
+/**
+ * The code an export would write, formatted as it would be, and where each screen's code goes;
+ * nothing is read from or written to disk. The editor shows it to say where every hook lands.
+ */
+export async function previewDocumentExport(
+  document: RnjbDocument,
+  options: EmitOptions = {},
+): Promise<{ files: Files; missing: MissingCodec[]; screenFiles: EmitResult['screenFiles'] }> {
+  const { files, missing, screenFiles } = await generate(document, 'project', undefined, options);
+  return { files, missing, screenFiles };
+}
 
 async function git(cwd: string, args: string[]): Promise<string | undefined> {
   try {
@@ -194,6 +212,11 @@ export async function applyDocumentExport(
   await writeFileAtomic(
     await resolveInside(target, LOCK_PATH),
     `${JSON.stringify(lock, null, 2)}\n`,
+  );
+  // The project carries its own source: importing this file alone rebuilds the journey.
+  await writeFileAtomic(
+    await resolveInside(target, `.rnjb/${document.meta.slug}.rnjb`),
+    await serializeRnjb(document),
   );
   return { written };
 }

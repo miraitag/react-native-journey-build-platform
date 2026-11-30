@@ -1,3 +1,4 @@
+import { manifestOfNode } from './manifests.ts';
 import type { Form, FormField, RnjbDocument, Screen } from '@rnjb/core';
 import type { LibraryPack } from '@rnjb/pack-schema';
 
@@ -36,9 +37,7 @@ export function withSimulatedErrors(
       if (!simulated[field.id] || !field.nodeId) continue;
       const node = screen.nodes[field.nodeId];
       if (node?.kind !== 'component') continue;
-      const manifest = libraries
-        .find((pack) => pack.package === node.ref.package)
-        ?.components.find((component) => component.name === node.ref.component);
+      const manifest = manifestOfNode(libraries, node);
       const prop = manifest?.formBinding?.error;
       if (prop) overrides.push([node.id, prop, messageOf(field, strings, fallback)]);
     }

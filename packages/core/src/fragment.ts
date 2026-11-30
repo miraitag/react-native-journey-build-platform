@@ -1,6 +1,6 @@
 import type { Draft } from 'immer';
 import { insertNode, type Command } from './commands.ts';
-import type { ComponentRef, DocumentNode, RnjbDocument, Screen } from './entities.ts';
+import type { NodeSlot, ComponentRef, DocumentNode, RnjbDocument, Screen } from './entities.ts';
 import { RnjbError } from './errors.ts';
 
 /**
@@ -77,6 +77,8 @@ export const insertFragment =
     index: number,
     fragment: NodeFragment,
     onCreated?: (nodeIds: string[]) => void,
+    /** The prop of the parent the (single) root fills instead of joining its children. */
+    slot?: NodeSlot,
   ): Command =>
   (draft, context) => {
     // A text already in the journey wins: pasting never rewrites the target's strings.
@@ -90,6 +92,7 @@ export const insertFragment =
           index: index + offset,
           node: fragment.nodes[rootId] as DocumentNode,
           subtree: fragment.nodes,
+          ...(slot && offset === 0 ? { slot } : {}),
         },
         (id) => created.push(id),
       )(draft, context);

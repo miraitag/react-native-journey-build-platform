@@ -1,6 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { AlertTriangle, ChevronRight, RefreshCw } from 'lucide-react';
+import {
+  AlertTriangle,
+  ChevronRight,
+  Columns3,
+  RefreshCw,
+  Rows3,
+  ScrollText,
+  Smartphone,
+} from 'lucide-react';
 import {
   Badge,
   Button,
@@ -19,6 +27,7 @@ import { useService } from '../services/service-store.ts';
 import type { LibraryDiff } from '../services/local-service.ts';
 import { useCatalogDrag } from './catalog-drag.ts';
 import type { DraggedComponent } from './insert-component.ts';
+import { LAYOUT_ITEMS, type LayoutKind } from './layout.ts';
 
 function groupByCategory(components: readonly ComponentManifest[]) {
   const groups = new Map<string, ComponentManifest[]>();
@@ -39,10 +48,20 @@ export function categoryLabel(pack: Pick<LibraryPack, 'categories'>, category: s
   return parent ? `${parent.name} / ${own.name}` : own.name;
 }
 
+const LAYOUT_ICONS: Record<LayoutKind, ReactNode> = {
+  safeArea: <Smartphone size={13} />,
+  scroll: <ScrollText size={13} />,
+  row: <Columns3 size={13} />,
+  column: <Rows3 size={13} />,
+};
+
 export function CatalogPanel({
   libraries,
+  needsLayout,
   onAdd,
 }: {
+  /** The team asks for a layout first and the screen has none: the catalog says how to start. */
+  needsLayout?: boolean;
   /** Libraries of the open document: a version other than the catalog's is flagged (§11.3). */
   libraries?: readonly { package: string; version: string }[];
   /** Present when a screen is selected and the document is editable. */
@@ -108,11 +127,60 @@ export function CatalogPanel({
     return [...names].sort();
   }, [sources, packs]);
 
+  // The containers a layout is built with: always here, whatever libraries the team has.
+  const layoutSection = (
+    <section className="flex flex-col gap-1 px-3 pb-3">
+      <h3 className="text-xs font-semibold">{i18n.t('editor.layout.title')}</h3>
+      {needsLayout && (
+        <p className="rounded-md bg-accent-subtle px-2 py-1.5 text-2xs text-accent-fg">
+          {i18n.t('editor.layout.first')}
+        </p>
+      )}
+      <ul className="grid grid-cols-2 gap-1">
+        {(Object.keys(LAYOUT_ITEMS) as LayoutKind[]).map((kind) => {
+          const label = i18n.t(`editor.layout.${kind}`);
+          // Rows and columns are all `View`s: their name tells them apart in Layers and on the grid.
+          const item =
+            kind === 'row' || kind === 'column'
+              ? { ...LAYOUT_ITEMS[kind], name: label }
+              : LAYOUT_ITEMS[kind];
+          return (
+            <li key={kind}>
+              <button
+                type="button"
+                disabled={!onAdd}
+                draggable={Boolean(onAdd)}
+                onDragStart={(event) => {
+                  event.dataTransfer.effectAllowed = 'copy';
+                  event.dataTransfer.setData('text/plain', item.component);
+                  startDrag(item);
+                }}
+                onDragEnd={endDrag}
+                title={`${item.package} · ${item.component}`}
+                aria-label={i18n.t('editor.catalog.add', { name: label })}
+                onClick={() => onAdd?.(item)}
+                className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-sm shadow-[inset_0_0_0_1px_var(--line-subtle)] hover:bg-hover disabled:cursor-default"
+              >
+                <span aria-hidden className="text-fg-subtle">
+                  {LAYOUT_ICONS[kind]}
+                </span>
+                <span className="truncate">{label}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+
   if (packages.length === 0) {
     return (
-      <EmptyState title={i18n.t('editor.catalog.emptyTitle')}>
-        {online ? i18n.t('editor.catalog.emptyBody') : i18n.t('editor.catalog.needsService')}
-      </EmptyState>
+      <>
+        {layoutSection}
+        <EmptyState title={i18n.t('editor.catalog.emptyTitle')}>
+          {online ? i18n.t('editor.catalog.emptyBody') : i18n.t('editor.catalog.needsService')}
+        </EmptyState>
+      </>
     );
   }
 
@@ -224,117 +292,122 @@ export function CatalogPanel({
   }
 
   return (
-    <div className="flex flex-col gap-3 px-3 pb-3">
-      <ManifestReview
-        pending={pending}
-        onClose={() => setPending(undefined)}
-        onAccept={(pkg) => {
-          setPending(undefined);
-          void apply(pkg);
-        }}
-      />
-      <Input
-        aria-label={i18n.t('editor.catalog.search')}
-        placeholder={i18n.t('editor.catalog.search')}
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-      />
-      {packs.length > 0 && (
-        <div className="flex">
-          <Segmented<CatalogView>
-            label={i18n.t('editor.catalog.viewLabel')}
-            value={view}
-            onValueChange={setView}
-            options={[
-              { value: 'library', label: i18n.t('editor.catalog.byLibrary') },
-              { value: 'category', label: i18n.t('editor.catalog.byCategory') },
-            ]}
-          />
-        </div>
-      )}
-      {view === 'category' &&
-        (byCategory.size === 0 ? (
-          <p className="text-xs text-fg-subtle">{i18n.t('editor.catalog.noResults')}</p>
-        ) : (
-          [...byCategory.entries()]
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([label, groups]) => (
-              <section key={label} className="flex flex-col">
-                {heading(label)}
-                {groups.map(({ pack, components }) => (
-                  <div key={pack.package}>{rows(pack, components)}</div>
-                ))}
+    <>
+      {layoutSection}
+      <div className="flex flex-col gap-3 px-3 pb-3">
+        <ManifestReview
+          pending={pending}
+          onClose={() => setPending(undefined)}
+          onAccept={(pkg) => {
+            setPending(undefined);
+            void apply(pkg);
+          }}
+        />
+        <Input
+          aria-label={i18n.t('editor.catalog.search')}
+          placeholder={i18n.t('editor.catalog.search')}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        {packs.length > 0 && (
+          <div className="flex">
+            <Segmented<CatalogView>
+              label={i18n.t('editor.catalog.viewLabel')}
+              value={view}
+              onValueChange={setView}
+              options={[
+                { value: 'library', label: i18n.t('editor.catalog.byLibrary') },
+                { value: 'category', label: i18n.t('editor.catalog.byCategory') },
+              ]}
+            />
+          </div>
+        )}
+        {view === 'category' &&
+          (byCategory.size === 0 ? (
+            <p className="text-xs text-fg-subtle">{i18n.t('editor.catalog.noResults')}</p>
+          ) : (
+            [...byCategory.entries()]
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([label, groups]) => (
+                <section key={label} className="flex flex-col">
+                  {heading(label)}
+                  {groups.map(({ pack, components }) => (
+                    <div key={pack.package}>{rows(pack, components)}</div>
+                  ))}
+                </section>
+              ))
+          ))}
+        {view === 'library' &&
+          packages.map((pkg) => {
+            const pack = packs.find((candidate) => candidate.package === pkg);
+            const hasSource = sources?.[pkg] !== undefined;
+            const visible = shown(pack);
+            const used = libraries?.find((library) => library.package === pkg)?.version;
+            const mismatch = pack && used !== undefined && used !== pack.packageVersion;
+            return (
+              <section key={pkg} className="flex flex-col gap-1">
+                <div className="flex min-h-7 items-center gap-1.5">
+                  <h3 className="min-w-0 truncate font-mono text-xs font-semibold" title={pkg}>
+                    {pkg}
+                  </h3>
+                  {pack && (
+                    <Badge tone={mismatch ? 'warning' : 'neutral'} className="font-mono">
+                      {mismatch && <AlertTriangle size={10} aria-hidden />}
+                      {pack.packageVersion}
+                    </Badge>
+                  )}
+                  {pack && hasSource && online && (
+                    <IconButton
+                      className="ml-auto"
+                      label={i18n.t('editor.catalog.reextract')}
+                      icon={
+                        <RefreshCw
+                          size={13}
+                          className={
+                            extracting === pkg
+                              ? 'animate-spin motion-reduce:animate-none'
+                              : undefined
+                          }
+                        />
+                      }
+                      disabled={extracting === pkg}
+                      onClick={() => void run(pkg)}
+                    />
+                  )}
+                </div>
+                {mismatch && (
+                  <p className="text-2xs text-warning-fg">
+                    {i18n.t('editor.catalog.versionMismatch', {
+                      version: used,
+                      catalog: pack.packageVersion,
+                    })}
+                  </p>
+                )}
+                {!pack && hasSource && online && !loading && (
+                  <Button loading={extracting === pkg} onClick={() => void run(pkg)}>
+                    {i18n.t('editor.catalog.extract')}
+                  </Button>
+                )}
+                {!hasSource && (
+                  <p className="text-2xs text-fg-subtle">{i18n.t('editor.catalog.noSource')}</p>
+                )}
+                {pack && visible.length === 0 && (
+                  <p className="text-xs text-fg-subtle">{i18n.t('editor.catalog.noResults')}</p>
+                )}
+                {pack &&
+                  groupByCategory(visible).map(([category, components]) => (
+                    <div key={category} className="flex flex-col">
+                      {heading(
+                        categoryLabel(pack, category) || i18n.t('editor.catalog.uncategorized'),
+                      )}
+                      {rows(pack, components)}
+                    </div>
+                  ))}
               </section>
-            ))
-        ))}
-      {view === 'library' &&
-        packages.map((pkg) => {
-          const pack = packs.find((candidate) => candidate.package === pkg);
-          const hasSource = sources?.[pkg] !== undefined;
-          const visible = shown(pack);
-          const used = libraries?.find((library) => library.package === pkg)?.version;
-          const mismatch = pack && used !== undefined && used !== pack.packageVersion;
-          return (
-            <section key={pkg} className="flex flex-col gap-1">
-              <div className="flex min-h-7 items-center gap-1.5">
-                <h3 className="min-w-0 truncate font-mono text-xs font-semibold" title={pkg}>
-                  {pkg}
-                </h3>
-                {pack && (
-                  <Badge tone={mismatch ? 'warning' : 'neutral'} className="font-mono">
-                    {mismatch && <AlertTriangle size={10} aria-hidden />}
-                    {pack.packageVersion}
-                  </Badge>
-                )}
-                {pack && hasSource && online && (
-                  <IconButton
-                    className="ml-auto"
-                    label={i18n.t('editor.catalog.reextract')}
-                    icon={
-                      <RefreshCw
-                        size={13}
-                        className={
-                          extracting === pkg ? 'animate-spin motion-reduce:animate-none' : undefined
-                        }
-                      />
-                    }
-                    disabled={extracting === pkg}
-                    onClick={() => void run(pkg)}
-                  />
-                )}
-              </div>
-              {mismatch && (
-                <p className="text-2xs text-warning-fg">
-                  {i18n.t('editor.catalog.versionMismatch', {
-                    version: used,
-                    catalog: pack.packageVersion,
-                  })}
-                </p>
-              )}
-              {!pack && hasSource && online && !loading && (
-                <Button loading={extracting === pkg} onClick={() => void run(pkg)}>
-                  {i18n.t('editor.catalog.extract')}
-                </Button>
-              )}
-              {!hasSource && (
-                <p className="text-2xs text-fg-subtle">{i18n.t('editor.catalog.noSource')}</p>
-              )}
-              {pack && visible.length === 0 && (
-                <p className="text-xs text-fg-subtle">{i18n.t('editor.catalog.noResults')}</p>
-              )}
-              {pack &&
-                groupByCategory(visible).map(([category, components]) => (
-                  <div key={category} className="flex flex-col">
-                    {heading(
-                      categoryLabel(pack, category) || i18n.t('editor.catalog.uncategorized'),
-                    )}
-                    {rows(pack, components)}
-                  </div>
-                ))}
-            </section>
-          );
-        })}
-    </div>
+            );
+          })}
+      </div>
+    </>
   );
 }
 

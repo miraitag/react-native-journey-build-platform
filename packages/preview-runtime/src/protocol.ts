@@ -19,6 +19,12 @@ export const sceneNodeSchema = z.strictObject({
   /** Layout and spacing as plain numeric/keyword style, validated while the scene is built. */
   style: z.record(z.string(), z.union([z.string(), z.number()])),
   children: z.array(z.string()),
+  /** A layout container: its style is its own box, and `hint` labels it while it is empty. */
+  container: z.strictObject({ hint: z.string().optional() }).optional(),
+  /** Child nodes passed as a prop instead (`icon`): as an element, or as a component type. */
+  slots: z
+    .record(z.string(), z.strictObject({ id: z.string(), component: z.literal(true).optional() }))
+    .optional(),
 });
 
 export const sceneSchema = z.strictObject({
@@ -49,6 +55,13 @@ export const hostMessageSchema = z.discriminatedUnion('type', [
     size: z.strictObject({ width: z.number().positive(), height: z.number().positive() }),
     theme: z.enum(['light', 'dark']),
   }),
+  /** Which text is drawn at a point of the screen (a double click), to edit it in place. */
+  z.strictObject({
+    type: z.literal('rnjb:text-at'),
+    id: z.number().int(),
+    x: z.number(),
+    y: z.number(),
+  }),
 ]);
 
 export const frameMessageSchema = z.discriminatedUnion('type', [
@@ -61,6 +74,18 @@ export const frameMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('rnjb:error'), message: z.string() }),
   z.strictObject({ type: z.literal('rnjb:library-loaded'), key: z.string() }),
   z.strictObject({ type: z.literal('rnjb:library-failed'), key: z.string(), message: z.string() }),
+  /** Answer to `rnjb:text-at`; without `nodeId`, there is no text at that point. */
+  z.strictObject({
+    type: z.literal('rnjb:text'),
+    id: z.number().int(),
+    nodeId: z.string().optional(),
+    text: z.string().optional(),
+    rect: rectSchema.optional(),
+    fontSize: z.number().optional(),
+    fontWeight: z.string().optional(),
+    textAlign: z.string().optional(),
+    multiline: z.boolean().optional(),
+  }),
   /** Wheel or pinch the screen does not use itself, handed to the editor's canvas. */
   z.strictObject({
     type: z.literal('rnjb:wheel'),

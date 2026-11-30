@@ -79,8 +79,17 @@ export const renameForm =
 export const removeForm =
   (formId: string): Command =>
   (draft) => {
-    formOf(draft, formId);
+    const removed = formOf(draft, formId);
+    const first = draft.forms.find((form) => form.screenId === removed.screenId);
     draft.forms = draft.forms.filter((form) => form.id !== formId);
+    // Props read the screen's first form (`form.watch('email')`); without it they read nothing.
+    if (first?.id !== formId) return;
+    const screen = draft.screens.find((candidate) => candidate.id === removed.screenId);
+    for (const node of Object.values(screen?.nodes ?? {})) {
+      if (node.kind !== 'component') continue;
+      for (const [name, value] of Object.entries(node.props))
+        if (value.type === 'binding' && value.source === 'form') delete node.props[name];
+    }
   };
 
 export const setFormMode =

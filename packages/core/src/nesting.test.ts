@@ -106,6 +106,26 @@ describe('resolveInsertion', () => {
 });
 
 describe('defaultPropsOf', () => {
+  it('starts an overlay shown: a hidden sheet leaves nothing to see or select', () => {
+    expect(
+      defaultPropsOf({
+        name: 'Sheet',
+        props: [
+          { name: 'isPresented', kind: 'boolean', optional: false },
+          { name: 'disabled', kind: 'boolean', optional: false },
+          // Unset: 0 would collapse it. The children's variant is preferred over the first one.
+          { name: 'maxHeight', kind: 'number', optional: false },
+          { name: 'variant', kind: 'enum', optional: false, options: ['text', 'content'] },
+          { name: 'children', kind: 'node', optional: true },
+        ],
+      }),
+    ).toEqual({
+      isPresented: { type: 'literal', value: true },
+      disabled: { type: 'literal', value: false },
+      variant: { type: 'literal', value: 'content' },
+    });
+  });
+
   it('fills only required props without a default', () => {
     expect(
       defaultPropsOf({
@@ -137,5 +157,54 @@ describe('defaultPropsOf', () => {
         editableTextProps: ['missing', 'children'],
       }),
     ).toEqual({ children: { type: 'literal', value: 'Text' } });
+  });
+});
+
+describe('slots: a prop of the parent that takes a component', () => {
+  const field: NestingInfo = {
+    name: 'card',
+    nesting: { acceptsChildren: false },
+    slots: [{ prop: 'leadingIcon' }, { prop: 'trailingIcon', component: true }],
+  };
+  const infoOf = (id: string) => (id === 'card' ? field : { name: id });
+
+  it('a node pointed at a component without children fills its first free slot', () => {
+    const empty: Screen = {
+      ...screen,
+      nodes: { ...screen.nodes, card: node('card') },
+    };
+    expect(resolveInsertion(empty, 'card', { name: 'icon' }, infoOf)).toEqual({
+      parentId: 'card',
+      index: 0,
+      slot: { prop: 'leadingIcon' },
+    });
+  });
+
+  it('takes the next slot when the first is used, and none when all are', () => {
+    const one: Screen = {
+      ...screen,
+      nodes: {
+        ...screen.nodes,
+        card: node('card', ['row']),
+        row: { ...node('row'), slot: { prop: 'leadingIcon' } },
+      },
+    };
+    expect(resolveInsertion(one, 'card', { name: 'icon' }, infoOf)?.slot).toEqual({
+      prop: 'trailingIcon',
+      component: true,
+    });
+    const full: Screen = {
+      ...one,
+      nodes: {
+        ...one.nodes,
+        card: node('card', ['row', 'x']),
+        x: { ...node('x'), slot: { prop: 'trailingIcon', component: true } },
+      },
+    };
+    // Full: it goes after the card, in the root, as before.
+    expect(resolveInsertion(full, 'card', { name: 'icon' }, infoOf)).toEqual({
+      parentId: 'root',
+      index: 1,
+    });
   });
 });

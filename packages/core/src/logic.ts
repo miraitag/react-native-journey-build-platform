@@ -2,6 +2,7 @@ import type { Draft } from 'immer';
 import type { Command } from './commands.ts';
 import type { CodeBlock, HookUsage, RnjbDocument, Screen, ScreenLogic } from './entities.ts';
 import { RnjbError } from './errors.ts';
+import { toCamelCase } from './naming.ts';
 
 function screenOf(draft: Draft<RnjbDocument>, screenId: string): Draft<Screen> {
   const screen = draft.screens.find((candidate) => candidate.id === screenId);
@@ -72,7 +73,56 @@ export const removeHook =
     }
   };
 
+/**
+ * Moves a hook to `index` in the screen's order. Hooks run in this order, so a hook never ends up
+ * before one it depends on (RNJB-603).
+ */
+export const moveHookTo =
+  (screenId: string, hookId: string, index: number): Command =>
+  (draft) => {
+    const { hooks } = screenOf(draft, screenId).logic;
+    const from = hooks.findIndex((hook) => hook.id === hookId);
+    if (from < 0) throw new RnjbError('RNJB-608', { kind: 'hook', id: hookId });
+    const to = Math.max(0, Math.min(index, hooks.length - 1));
+    if (to === from) return;
+    const order = hooks.map((hook) => hook.id);
+    order.splice(to, 0, ...order.splice(from, 1));
+    for (const hook of hooks) {
+      const at = order.indexOf(hook.id);
+      const late = hook.dependencies.find((id) => order.indexOf(id) > at);
+      if (late) throw new RnjbError('RNJB-603', { id: late });
+    }
+    const [moved] = hooks.splice(from, 1) as [Draft<HookUsage>];
+    hooks.splice(to, 0, moved);
+  };
+
+/** Moves a hook one place up (`-1`) or down (`1`); see `moveHookTo`. */
+export const moveHook =
+  (screenId: string, hookId: string, offset: -1 | 1): Command =>
+  (draft, context) => {
+    const index = screenOf(draft, screenId).logic.hooks.findIndex((hook) => hook.id === hookId);
+    if (index < 0) throw new RnjbError('RNJB-608', { kind: 'hook', id: hookId });
+    const to = index + offset;
+    if (to < 0 || to >= screenOf(draft, screenId).logic.hooks.length) return;
+    moveHookTo(screenId, hookId, to)(draft, context);
+  };
+
+/** Characters a hook result name can use; `$` is left out so `\b` finds the name in code. */
+export const RESULT_NAME = /^[A-Za-z_]\w*$/;
+
+const RESERVED = new Set(
+  'await break case catch class const continue debugger default delete do else enum export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof undefined var void while with yield'.split(
+    ' ',
+  ),
+);
+
+/** A name the code can use for a hook result: an identifier that is not a reserved word. */
+export const isResultName = (name: string): boolean =>
+  RESULT_NAME.test(name) && !RESERVED.has(name);
+
 export interface HookPatch {
+  /** Name of the result; `''` goes back to the derived one. */
+  name?: string;
   version?: string;
   bindings?: Record<string, string>;
   /** Ids of other hooks of the same screen; a cycle is rejected with RNJB-603. */
@@ -84,6 +134,12 @@ export const updateHook =
   (draft) => {
     const screen = screenOf(draft, screenId);
     const hook = hookOf(screen, hookId);
+    if (patch.name !== undefined) {
+      const name = patch.name.trim();
+      if (name === '') delete hook.name;
+      else if (!isResultName(name)) throw new RnjbError('RNJB-609', { kind: 'name', name });
+      else hook.name = name;
+    }
     if (patch.version !== undefined) hook.version = patch.version;
     if (patch.bindings) {
       for (const [name, value] of Object.entries(patch.bindings)) {
@@ -92,6 +148,9 @@ export const updateHook =
         }
       }
       hook.bindings = { ...patch.bindings };
+      const order = Object.keys(patch.bindings);
+      if (order.length > 1) hook.argOrder = order;
+      else delete hook.argOrder;
     }
     if (patch.dependencies) {
       const unique = [...new Set(patch.dependencies)];
@@ -113,3 +172,78 @@ export const setHookBody =
     if (body === undefined || body.source.trim() === '') delete hook.body;
     else hook.body = { language: 'ts', source: body.source, imports: hook.body?.imports ?? [] };
   };
+
+/** React's own effect hooks: `useEffect(() => { … }, [deps])`, never a value. */
+const REACT_EFFECTS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect']);
+
+/**
+ * A hook used as an effect: it runs code and returns nothing, so it is written with its body (or
+ * an empty one) and gets no result variable.
+ */
+export const isEffectUsage = (hook: HookUsage): boolean =>
+  hook.body !== undefined ||
+  (hook.library === 'react' &&
+    REACT_EFFECTS.has(hook.hook) &&
+    Object.keys(hook.bindings).length === 0);
+
+/** React state hooks: their result is written `const [count, setCount] = useState(…)`. */
+const STATE_HOOKS = new Set(['useState', 'useReducer']);
+
+export const isStateHook = (hook: HookUsage): boolean =>
+  hook.library === 'react' && STATE_HOOKS.has(hook.hook);
+
+/** The setter of a state hook result: `count` → `setCount`. */
+export const setterOf = (variable: string): string =>
+  `set${variable.charAt(0).toUpperCase()}${variable.slice(1)}`;
+
+/** Argument values in call order: `argOrder` first, then any binding it does not list. */
+export const hookArguments = (hook: HookUsage): string[] =>
+  [...new Set([...(hook.argOrder ?? []), ...Object.keys(hook.bindings)])]
+    .filter((name) => Object.hasOwn(hook.bindings, name))
+    .map((name) => hook.bindings[name] as string);
+
+/** The view model line of a hook that returns a value: `const [count, setCount] = useState(0);`. */
+export const hookDeclaration = (hook: HookUsage, variable: string): string => {
+  const call = `${hook.hook}(${hookArguments(hook).join(', ')})`;
+  return isStateHook(hook)
+    ? `const [${variable}, ${setterOf(variable)}] = ${call};`
+    : `const ${variable} = ${call};`;
+};
+
+/** Names the generated view model already uses; a hook result never takes one of them. */
+const VIEW_MODEL_NAMES = ['handlers', 'uiState', 'form', 'routeParams', 'navigation', 'route'];
+
+const wordsOf = (text: string): string =>
+  text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'screen';
+
+/**
+ * The variable that holds each hook's result in the generated view model, by hook id (`useCart`
+ * → `cartResult`, then `cartResult2`…). One per id, so dependencies point at the right one when a
+ * hook repeats; the editor shows the same names so a prop can read them.
+ */
+export function hookVariables(screen: Pick<Screen, 'logic'>): Map<string, string> {
+  // The hooks it imports too: `const useState = useState()` would read itself.
+  const names = new Set([...VIEW_MODEL_NAMES, ...screen.logic.hooks.map((hook) => hook.hook)]);
+  const variables = new Map<string, string>();
+  for (const hook of screen.logic.hooks) {
+    if (!hook.hook || !hook.library || isEffectUsage(hook)) continue;
+    // A name saved before the stricter check (`class`) falls back to the derived one.
+    const base =
+      hook.name !== undefined && isResultName(hook.name)
+        ? hook.name
+        : `${toCamelCase(wordsOf(hook.hook.replace(/^use/, '')))}Result`;
+    let variable = base;
+    const taken = (name: string) =>
+      names.has(name) || (isStateHook(hook) && names.has(setterOf(name)));
+    for (let n = 2; taken(variable); n += 1) variable = `${base}${n}`;
+    names.add(variable);
+    if (isStateHook(hook)) names.add(setterOf(variable));
+    variables.set(hook.id, variable);
+  }
+  return variables;
+}

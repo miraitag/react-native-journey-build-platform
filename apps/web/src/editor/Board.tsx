@@ -21,8 +21,9 @@ import {
   RotateCcw,
   Workflow,
   X,
+  Anchor,
 } from 'lucide-react';
-import type { DocumentNode, RnjbDocument, Screen, SpacingTarget } from '@rnjb/core';
+import type { DocumentNode, DropPosition, RnjbDocument, Screen, SpacingTarget } from '@rnjb/core';
 import type { Device } from '@rnjb/pack-schema';
 import { Badge, Button, EmptyState, IconButton, cx } from '@rnjb/ui';
 import { usePreferences, useT } from '../app/preferences.ts';
@@ -35,8 +36,10 @@ import { withSimulatedErrors } from './simulate-errors.ts';
 import { deviceView, pickChromeStyle, type ChromeStyle, type DeviceView } from './chrome-style.ts';
 import { DeviceChrome } from './DeviceChrome.tsx';
 import { CompareView } from './CompareStrip.tsx';
+import { useHookDrag } from './catalog-drag.ts';
 import { PreviewFrame } from './PreviewFrame.tsx';
 import { findNavigation } from './prototype.ts';
+import type { LayoutPreset } from './layout.ts';
 import type { DraggedComponent } from './insert-component.ts';
 import {
   DEFAULT_FRAME_SIZE,
@@ -89,8 +92,20 @@ interface BoardProps {
   previewTheme?: 'light' | 'dark';
   stateId?: string | undefined;
   /** Drop handlers for catalog components; absent when the document is read-only. */
-  onInsertComponent?: ((item: DraggedComponent, targetNodeId?: string) => void) | undefined;
-  canInsertComponent?: ((item: DraggedComponent, targetNodeId?: string) => boolean) | undefined;
+  onInsertComponent?:
+    ((item: DraggedComponent, targetNodeId?: string, position?: DropPosition) => void) | undefined;
+  canInsertComponent?:
+    | ((item: DraggedComponent, targetNodeId?: string, position?: DropPosition) => boolean)
+    | undefined;
+  /** Reorder by dragging a node on the live screen; absent when the document is read-only. */
+  onMoveNode?: ((nodeId: string, targetId: string, position: DropPosition) => void) | undefined;
+  canMoveNode?: ((nodeId: string, targetId: string, position: DropPosition) => boolean) | undefined;
+  /** Starts an empty screen from a layout preset; absent when the document is read-only. */
+  onApplyLayout?: ((preset: LayoutPreset) => void) | undefined;
+  /** Commits a size dragged on the canvas; absent when the document is read-only. */
+  onResizeNode?:
+    | ((nodeId: string, size: { width?: number | string; height?: number | string }) => void)
+    | undefined;
   /** Commits the text typed on the canvas; absent when the document is read-only. */
   onEditText?: ((nodeId: string, prop: string, text: string) => void) | undefined;
   /** Commits a spacing value dragged on the canvas; absent when the document is read-only. */
@@ -113,6 +128,10 @@ export function Board({
   stateId,
   onInsertComponent,
   canInsertComponent,
+  onMoveNode,
+  canMoveNode,
+  onApplyLayout,
+  onResizeNode,
   onEditText,
   onSetSpacing,
 }: BoardProps) {
@@ -679,6 +698,10 @@ export function Board({
                 onDrag={(drag) => linkDragRef.current?.(drag)}
                 onInsertComponent={editing(screen.id) ? onInsertComponent : undefined}
                 canInsertComponent={editing(screen.id) ? canInsertComponent : undefined}
+                onMoveNode={editing(screen.id) ? onMoveNode : undefined}
+                canMoveNode={editing(screen.id) ? canMoveNode : undefined}
+                onApplyLayout={editing(screen.id) ? onApplyLayout : undefined}
+                onResizeNode={editing(screen.id) ? onResizeNode : undefined}
                 onEditText={editing(screen.id) ? onEditText : undefined}
                 onSetSpacing={editing(screen.id) ? onSetSpacing : undefined}
                 strings={document.strings}
@@ -887,6 +910,10 @@ interface FrameProps {
   onDrag: (drag: FrameDrag | undefined) => void;
   onInsertComponent: BoardProps['onInsertComponent'];
   canInsertComponent: BoardProps['canInsertComponent'];
+  onMoveNode: BoardProps['onMoveNode'];
+  canMoveNode: BoardProps['canMoveNode'];
+  onApplyLayout: BoardProps['onApplyLayout'];
+  onResizeNode: BoardProps['onResizeNode'];
   onEditText: BoardProps['onEditText'];
   onSetSpacing: BoardProps['onSetSpacing'];
   strings: Record<string, string>;
@@ -1117,6 +1144,10 @@ function Frame({
   onDrag,
   onInsertComponent,
   canInsertComponent,
+  onMoveNode,
+  canMoveNode,
+  onApplyLayout,
+  onResizeNode,
   onEditText,
   onSetSpacing,
   strings,
@@ -1125,6 +1156,9 @@ function Frame({
   const i18n = useT();
   const nodeCount = Object.keys(screen.nodes).length;
   const rootRef = useRef<HTMLDivElement>(null);
+  const draggedHook = useHookDrag((state) => state.dragged);
+  const endHookDrag = useHookDrag((state) => state.end);
+  const [hookOver, setHookOver] = useState(false);
   const move = useRef<
     { pointerId: number; startX: number; startY: number; dx: number; dy: number } | undefined
   >(undefined);
@@ -1194,6 +1228,15 @@ function Frame({
           )}
         >
           <span className="truncate">{screen.name}</span>
+          {screen.logic.hooks.length > 0 && (
+            <span
+              title={screen.logic.hooks.map((hook) => hook.hook).join(', ')}
+              className="inline-flex shrink-0 items-center gap-0.5 font-mono text-2xs text-fg-muted"
+            >
+              <Anchor size={10} aria-hidden />
+              {screen.logic.hooks.length}
+            </span>
+          )}
           {initial && <Badge tone="accent">{i18n.t('editor.screens.initial')}</Badge>}
         </button>
       )}
@@ -1210,6 +1253,30 @@ function Frame({
         {device && view && !simplified && (
           <DeviceChrome device={device} view={view} style={chromeStyle} />
         )}
+        {draggedHook && !presenting && (
+          // Above the preview iframe, which would swallow the drag events otherwise.
+          <div
+            className={cx(
+              'absolute inset-0 z-20 flex items-center justify-center p-4 text-center text-[calc(13px*var(--inv-zoom))]',
+              hookOver ? 'bg-accent-subtle text-accent-fg' : 'bg-transparent',
+            )}
+            onDragOver={(event) => {
+              event.preventDefault();
+              event.dataTransfer.dropEffect = 'copy';
+              setHookOver(true);
+            }}
+            onDragLeave={() => setHookOver(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setHookOver(false);
+              draggedHook.drop(screen.id);
+              endHookDrag();
+            }}
+          >
+            {hookOver &&
+              i18n.t('editor.hooks.drop', { name: draggedHook.name, screen: screen.name })}
+          </div>
+        )}
         {simplified || !live ? (
           placeholder
         ) : (
@@ -1225,6 +1292,10 @@ function Frame({
             onSelectNode={(nodeId, additive) => onSelect(screen.id, nodeId, additive)}
             onInsertComponent={onInsertComponent}
             canInsertComponent={canInsertComponent}
+            onMoveNode={onMoveNode}
+            canMoveNode={canMoveNode}
+            onApplyLayout={onApplyLayout}
+            onResizeNode={onResizeNode}
             strings={strings}
             onEditText={onEditText}
             onSetSpacing={onSetSpacing}

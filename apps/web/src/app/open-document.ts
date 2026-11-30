@@ -129,6 +129,30 @@ export async function openRemoteEntry(
   }
 }
 
+/**
+ * Copies a standalone `.rnjb` into the workspace and opens it there: the file alone holds the whole
+ * journey, so from the workspace it exports the complete project with its folders.
+ */
+export async function importRnjbFile(i18n: Translator): Promise<boolean> {
+  try {
+    const picked = await pickRnjbFile();
+    if (!picked) return false;
+    const document = await readDocument(picked.text, i18n);
+    if (!document) return false;
+    const { slug, kind, name } = document.meta;
+    const path = `${kind === 'template' ? 'templates' : 'journeys'}/${slug}/${slug}.rnjb`;
+    const text = await serializeDocument(document);
+    await localService.writeFile(path, text, { createOnly: true });
+    await openText(text, { type: 'workspace', path }, name, i18n);
+    void useService.getState().refreshIndex();
+    toast.success(i18n.t('import.done', { name }));
+    return true;
+  } catch (error) {
+    reportError(error, i18n);
+    return false;
+  }
+}
+
 export async function openFromDisk(i18n: Translator): Promise<void> {
   try {
     const picked = await pickRnjbFile();

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { propSources, type PropSource } from './prop-sources.ts';
 import { toast } from 'sonner';
 import {
   ArrowRight,
@@ -8,6 +9,7 @@ import {
   Plus,
   Shapes,
   SwatchBook,
+  ChevronDown,
   Trash2,
   Type,
   X,
@@ -17,6 +19,10 @@ import {
   removeConnection,
   setConnectionParams,
   setConnectionTarget,
+  parentNodeOf,
+  setNodeSlot,
+  usedSlots,
+  isLayoutContainer,
 } from '@rnjb/core';
 import type {
   Command,
@@ -32,6 +38,10 @@ import {
   Button,
   EmptyState,
   IconButton,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
   Select,
   Tabs,
   TabsContent,
@@ -45,6 +55,10 @@ import { reportError } from '../app/report-error.ts';
 import { useTabs } from '../app/tabs-store.ts';
 import { trashNode } from '../app/trash.ts';
 import { useLibraries } from '../services/library-store.ts';
+import { AlignmentFields, SelfAlignment } from './AlignmentFields.tsx';
+import { manifestOf, manifestOfNode, slotsOfNode } from './manifests.ts';
+import { parseSizeInput, sizeCommand, sizeText, type Axis } from './node-size.ts';
+import { sizeTargetOf } from './resize.ts';
 import { formatParams, parseParams } from './nav-params.ts';
 import { CommitInput } from './CommitInput.tsx';
 import { PropsEditor } from './PropsEditor.tsx';
@@ -121,6 +135,142 @@ const Plain = ({ children }: { children: ReactNode }) => (
   <span className="font-mono text-2xs text-fg">{children}</span>
 );
 
+const SIZE_SUGGESTIONS = ['25%', '50%', '75%', '100%', 'auto'];
+
+/**
+ * Width and height, typed freely: pixels (`120`), a percentage of the container (`50%`), `llenar`
+ * or empty for automatic. Written where the component keeps its size, so the canvas and these
+ * fields always agree; a component that sizes itself through its props takes pixels only.
+ */
+function SizeFields({
+  screen,
+  node,
+  run,
+}: {
+  screen: Screen;
+  node: ComponentNode;
+  run: ((command: Command) => void) | undefined;
+}) {
+  const i18n = useT();
+  const packs = useLibraries((state) => state.packs);
+  const target = sizeTargetOf(manifestOfNode(packs, node));
+  const name = node.name ?? node.ref.component;
+  const fill = i18n.t('editor.layout.fillWord');
+  const commit = (axis: Axis, text: string) => {
+    const size = parseSizeInput(text);
+    if (!size) {
+      toast.error(i18n.t('editor.layout.sizeInvalid', { text }));
+      return;
+    }
+    const command = sizeCommand(screen, packs, node, { [axis]: size });
+    if (command) run?.(command);
+    else toast.error(i18n.t('editor.layout.sizePxOnly', { name }));
+  };
+  const hint =
+    target.type === 'none'
+      ? i18n.t('editor.layout.sizeNamed')
+      : target.type === 'layout'
+        ? i18n.t('editor.layout.sizeHint')
+        : i18n.t('editor.layout.sizePropsHint');
+  return (
+    <fieldset className="mt-2 flex flex-col gap-1" title={hint}>
+      <legend className="sr-only">{i18n.t('editor.layout.size')}</legend>
+      <div className="grid grid-cols-2 gap-2">
+        {(['width', 'height'] as const).map((axis) => (
+          <div key={axis} className="flex min-w-0 items-center gap-1 text-2xs text-fg-muted">
+            <span className="w-3 shrink-0 font-mono" aria-hidden>
+              {axis === 'width' ? 'W' : 'H'}
+            </span>
+            <CommitInput
+              mono
+              className="min-w-0 flex-1"
+              label={i18n.t(`editor.layout.${axis}`)}
+              placeholder="auto"
+              disabled={!run || target.type === 'none'}
+              value={sizeText(screen, node, target, axis, fill)}
+              onCommit={(text) => commit(axis, text)}
+            />
+            {/* Every option, whatever is typed: a datalist would only list the matching ones. */}
+            {target.type === 'layout' && run && (
+              <Menu>
+                <MenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={i18n.t('editor.layout.sizeOptions', {
+                      axis: i18n.t(`editor.layout.${axis}`),
+                    })}
+                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-hover hover:text-fg data-[state=open]:bg-hover"
+                  >
+                    <ChevronDown size={12} aria-hidden />
+                  </button>
+                </MenuTrigger>
+                <MenuContent align="end">
+                  {[fill, ...SIZE_SUGGESTIONS].map((option) => (
+                    <MenuItem key={option} onSelect={() => commit(axis, option)}>
+                      <span className="font-mono">{option}</span>
+                    </MenuItem>
+                  ))}
+                </MenuContent>
+              </Menu>
+            )}
+          </div>
+        ))}
+      </div>
+      {target.type !== 'layout' && <p className="text-2xs text-fg-subtle">{hint}</p>}
+    </fieldset>
+  );
+}
+
+/**
+ * Where the node sits in its parent: among its children, or filling one of its props (`icon`,
+ * `leadingIcon`). Shown only when the parent offers such props.
+ */
+function SlotField({
+  screen,
+  node,
+  run,
+}: {
+  screen: Screen;
+  node: ComponentNode;
+  run: ((command: Command) => void) | undefined;
+}) {
+  const i18n = useT();
+  const packs = useLibraries((state) => state.packs);
+  const parent = parentNodeOf(screen, node.id);
+  const slots = slotsOfNode(packs, parent);
+  if (!parent || (slots.length === 0 && !node.slot)) return null;
+  const taken = usedSlots(screen, parent.id, node.id);
+  return (
+    <label className="mt-2 flex items-center gap-2 text-xs text-fg-muted">
+      {i18n.t('editor.inspector.slot')}
+      <Select
+        className="min-w-0 flex-1"
+        disabled={!run}
+        value={node.slot?.prop ?? ''}
+        onChange={(event) =>
+          run?.(
+            setNodeSlot(
+              screen.id,
+              node.id,
+              slots.find((slot) => slot.prop === event.target.value),
+            ),
+          )
+        }
+      >
+        <option value="">{i18n.t('editor.inspector.slotChildren')}</option>
+        {node.slot && !slots.some((slot) => slot.prop === node.slot?.prop) && (
+          <option value={node.slot.prop}>{node.slot.prop}</option>
+        )}
+        {slots.map((slot) => (
+          <option key={slot.prop} value={slot.prop} disabled={taken.has(slot.prop)}>
+            {slot.prop}
+          </option>
+        ))}
+      </Select>
+    </label>
+  );
+}
+
 export function Inspector({
   tabId,
   editable,
@@ -178,6 +328,19 @@ export function Inspector({
             {node.ref.variant && ` · ${node.ref.variant}`}
           </p>
         )}
+        {node.kind === 'component' && node.id !== screen.rootId && (
+          <SizeFields screen={screen} node={node} run={editable ? run : undefined} />
+        )}
+        {/* Rows, columns, the safe area and scrolls lay out their children. */}
+        {node.kind === 'component' && isLayoutContainer(node.ref) && (
+          <AlignmentFields screen={screen} node={node} run={editable ? run : undefined} />
+        )}
+        {node.kind === 'component' && node.id !== screen.rootId && (
+          <SelfAlignment screen={screen} node={node} run={editable ? run : undefined} />
+        )}
+        {node.kind === 'component' && (
+          <SlotField screen={screen} node={node} run={editable ? run : undefined} />
+        )}
       </header>
       <Tabs defaultValue="props" className="flex min-h-0 flex-1 flex-col">
         <TabsList
@@ -197,6 +360,7 @@ export function Inspector({
             ) : (
               <PropsView
                 node={node}
+                sources={propSources(document, screen)}
                 screenId={screen.id}
                 strings={document.strings}
                 editable={editable}
@@ -250,23 +414,25 @@ const Muted = ({ children }: { children: ReactNode }) => (
 
 function PropsView({
   node,
+  sources,
   screenId,
   strings,
   editable,
   onRun,
 }: {
   node: ComponentNode;
+  sources: readonly PropSource[];
   screenId: string;
   strings: Record<string, string>;
   editable: boolean;
   onRun: (command: Command) => void;
 }) {
   const packs = useLibraries((state) => state.packs);
-  const pack = packs.find((candidate) => candidate.package === node.ref.package);
-  const manifest = pack?.components.find((component) => component.name === node.ref.component);
+  const { pack, manifest } = manifestOf(packs, node.ref.package, node.ref.component) ?? {};
   return (
     <PropsEditor
       node={node}
+      sources={sources}
       screenId={screenId}
       manifest={manifest}
       pack={pack}
@@ -292,8 +458,7 @@ function LayoutPanel({
 }) {
   const packs = useLibraries((state) => state.packs);
   if (!editable) return <LayoutView node={node} />;
-  const pack = packs.find((candidate) => candidate.package === node.ref.package);
-  const manifest = pack?.components.find((component) => component.name === node.ref.component);
+  const { pack, manifest } = manifestOf(packs, node.ref.package, node.ref.component) ?? {};
   return (
     <LayoutEditor
       node={node}

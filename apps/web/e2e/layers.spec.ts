@@ -41,3 +41,36 @@ test('layers can be reordered with the move buttons and by dragging, and undone'
   await page.getByRole('button', { name: 'Deshacer' }).click();
   await expect.poll(async () => (await top(b)) < (await top(a))).toBe(true);
 });
+
+test('a node dragged on the live screen is reordered, and Layers follows', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Abrir Mini 28' }).first().click();
+  const screens = page.getByRole('tabpanel', { name: 'Pantallas' });
+  await screens.getByRole('button', { name: /^Inicio/ }).click();
+  await page.getByRole('tab', { name: 'Catálogo' }).click();
+  await page.getByRole('button', { name: /extraer/i }).click();
+  const catalog = page.getByRole('tabpanel', { name: 'Catálogo' });
+  await catalog.getByRole('button', { name: 'Variantes de Chip' }).click();
+  await catalog.getByRole('button', { name: 'Añadir Chip (a) a la pantalla' }).click();
+  await catalog.getByRole('button', { name: 'Añadir Chip (b) a la pantalla' }).click();
+
+  const frame = page.frameLocator('iframe[title^="Vista previa de"]');
+  const texts = frame.getByText(/^chip-real-/);
+  await expect(texts).toHaveText(['chip-real-a', 'chip-real-b'], { timeout: 30_000 });
+
+  // Layers stays open while the canvas changes.
+  await page.getByRole('tab', { name: 'Capas' }).click();
+  const tree = page.getByRole('list', { name: /^Árbol de nodos/ });
+  const rows = tree.getByRole('listitem');
+  const before = await rows.nth(1).getAttribute('data-node');
+
+  // Drop the second chip on the upper edge of the first: it goes before it.
+  const chips = page.locator('iframe[title^="Vista previa de"] + div > button[aria-label="Chip"]');
+  await chips.nth(1).dragTo(chips.nth(0), { targetPosition: { x: 20, y: 2 } });
+  await expect(texts).toHaveText(['chip-real-b', 'chip-real-a']);
+  await expect(rows.nth(2)).toHaveAttribute('data-node', before ?? '');
+
+  await page.getByRole('button', { name: 'Deshacer' }).click();
+  await expect(texts).toHaveText(['chip-real-a', 'chip-real-b']);
+  await expect(rows.nth(1)).toHaveAttribute('data-node', before ?? '');
+});

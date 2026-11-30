@@ -45,14 +45,19 @@ interface Shape {
   layout: ComponentNode['layout'];
   spacing: ComponentNode['spacing'];
   children: Shape[];
+  /** Nodes that fill a prop (`icon={<Icon />}`, or `icon={() => <Icon />}` when `component`). */
+  slots: { prop: string; component: boolean; node: Shape }[];
 }
+
+const SLOT_PROPS = ['icon', 'trailing'];
 
 /** Trees at most `depth` levels deep, so each run stays small (up to 15 nodes). */
 const rawShapeAt = (depth: number): fc.Arbitrary<Shape> =>
   fc.record({
-    component: fc.constantFrom('Button', 'Text', 'Card'),
+    // A ScrollView splits its layout between `style` and `contentContainerStyle`.
+    component: fc.constantFrom('Button', 'Text', 'Card', 'ScrollView'),
     props: fc.dictionary(
-      ident.filter((name) => name !== 'style' && name !== 'key'),
+      ident.filter((name) => name !== 'style' && name !== 'key' && !SLOT_PROPS.includes(name)),
       propValue,
       {
         maxKeys: 4,
@@ -62,6 +67,26 @@ const rawShapeAt = (depth: number): fc.Arbitrary<Shape> =>
       {
         flexDirection: fc.constantFrom('row' as const, 'column' as const),
         width: fc.integer({ min: 1, max: 400 }),
+        // Sizes relative to the parent and filling it, as the canvas writes them.
+        height: fc.integer({ min: 1, max: 100 }).map((value) => `${value}%`),
+        flex: fc.constant(1),
+        flexGrow: fc.integer({ min: 0, max: 3 }),
+        justifyContent: fc.constantFrom(
+          'flex-start' as const,
+          'center' as const,
+          'flex-end' as const,
+          'space-between' as const,
+          'space-around' as const,
+          'space-evenly' as const,
+        ),
+        alignItems: fc.constantFrom(
+          'flex-start' as const,
+          'center' as const,
+          'flex-end' as const,
+          'stretch' as const,
+        ),
+        alignSelf: fc.constantFrom('auto' as const, 'center' as const, 'stretch' as const),
+        flexWrap: fc.constantFrom('wrap' as const, 'nowrap' as const),
       },
       { requiredKeys: [] },
     ),
@@ -72,10 +97,24 @@ const rawShapeAt = (depth: number): fc.Arbitrary<Shape> =>
           .record({ left: spacingValue, top: spacingValue }, { requiredKeys: [] })
           .filter((sides) => Object.keys(sides).length > 0),
         gap: spacingValue,
+        margin: fc
+          .record({ bottom: spacingValue }, { requiredKeys: [] })
+          .filter((sides) => Object.keys(sides).length > 0),
       },
       { requiredKeys: [] },
     ),
     children: depth > 0 ? fc.array(shapeAt(depth - 1), { maxLength: 2 }) : fc.constant([]),
+    slots:
+      depth > 0
+        ? fc.uniqueArray(
+            fc.record({
+              prop: fc.constantFrom(...SLOT_PROPS),
+              component: fc.boolean(),
+              node: shapeAt(depth - 1),
+            }),
+            { maxLength: 2, selector: (slot) => slot.prop },
+          )
+        : fc.constant([]),
   });
 /** Leaves may carry text content (`<Text>…</Text>`), any string at all. */
 const shapeAt = (depth: number): fc.Arbitrary<Shape> =>
@@ -118,14 +157,26 @@ function withTree(tree: Shape): RnjbDocument {
   const screen = base.screens[0] as Screen;
   const nodes: Record<string, DocumentNode> = { ...screen.nodes };
   let next = 0;
-  const add = (node: Shape): string => {
+  const add = (node: Shape, slot?: ComponentNode['slot']): string => {
     const id = `n${++next}`;
+    // Slots come first, by prop name: the order the code is written and read back in.
+    const slots = [...node.slots].sort((a, b) => a.prop.localeCompare(b.prop));
     nodes[id] = {
       id,
       kind: 'component',
-      ref: { package: '@acme/ui', component: node.component, version: '1.0.0' },
+      ...(slot ? { slot } : {}),
+      ref: {
+        package: node.component === 'ScrollView' ? 'react-native' : '@acme/ui',
+        component: node.component,
+        version: '1.0.0',
+      },
       props: node.props,
-      children: node.children.map(add),
+      children: [
+        ...slots.map((item) =>
+          add(item.node, { prop: item.prop, ...(item.component ? { component: true } : {}) }),
+        ),
+        ...node.children.map((child) => add(child)),
+      ],
       layout: node.layout,
       spacing: node.spacing,
     };
@@ -146,6 +197,7 @@ function shapeOf(screen: Screen, id: string): unknown {
   if (node?.kind !== 'component') return node?.kind;
   return {
     component: node.ref.component,
+    slot: node.slot,
     props: node.props,
     layout: node.layout,
     spacing: node.spacing,
@@ -174,10 +226,37 @@ describe('screen codecs round trip (§23.2)', () => {
               layout: {},
               spacing: {},
               children: [],
+              slots: [],
             },
           ],
         ),
       },
+    );
+  });
+
+  it('a ScrollView exports the layout of its children as contentContainerStyle', () => {
+    const doc = withTree({
+      component: 'ScrollView',
+      props: {},
+      layout: { flex: 1, width: '50%', alignItems: 'center', justifyContent: 'space-between' },
+      spacing: {
+        padding: { top: { type: 'literal', value: 8 } },
+        gap: { type: 'literal', value: 4 },
+      },
+      children: [],
+      slots: [],
+    });
+    const files = emitProject(doc, defaultProfile).files;
+    const screen = Object.entries(files).find(([path]) => path.endsWith('.screen.tsx'))?.[1] ?? '';
+    expect(screen).toMatch(
+      /<ScrollView contentContainerStyle=\{styles\.\w+Content\} style=\{styles\.\w+\}/,
+    );
+    // React Native refuses child layout in a ScrollView's own style.
+    const own = /scrollView: \{([^}]*)\}/.exec(screen)?.[1] ?? '';
+    expect(own).not.toMatch(/alignItems|justifyContent|padding|gap/);
+    const back = parseProject(files, defaultProfile).project.screens[0] as Screen;
+    expect(shapeOf(back, back.rootId)).toEqual(
+      shapeOf(doc.screens[0] as Screen, (doc.screens[0] as Screen).rootId),
     );
   });
 });

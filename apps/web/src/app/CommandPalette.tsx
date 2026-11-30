@@ -16,6 +16,7 @@ import {
   SunMoon,
   Trash2,
   Undo2,
+  FileDown,
 } from 'lucide-react';
 import { Kbd } from '@rnjb/ui';
 import { selectEntries, useService } from '../services/service-store.ts';
@@ -24,7 +25,7 @@ import { ALT, MOD, useDialogs } from './dialogs-store.ts';
 import { useOnboarding } from './onboarding.ts';
 import { HOME_TAB, canEdit, useTabs } from './tabs-store.ts';
 import { openFromDisk, openWorkspaceEntry } from './open-document.ts';
-import { saveAs, saveFile } from './persistence.ts';
+import { downloadDocument, saveAs, saveFile } from './persistence.ts';
 
 /** Cmd+K (§10.3): actions, open tabs and workspace documents in one list. */
 export function CommandPalette() {
@@ -106,6 +107,12 @@ export function CommandPalette() {
                 onSelect={run(() => void saveAs(active.id))}
               >
                 {i18n.t('palette.saveAs')}
+              </Item>
+              <Item
+                icon={<FileDown size={14} />}
+                onSelect={run(() => void downloadDocument(active.id))}
+              >
+                {i18n.t('palette.downloadRnjb')}
               </Item>
               <Item
                 icon={<Undo2 size={14} />}

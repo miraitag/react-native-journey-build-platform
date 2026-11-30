@@ -1,3 +1,4 @@
+import { isLayoutContainer } from '@rnjb/core';
 import type { JsonValue, Layout, PropValue, Screen, Spacing, SpacingValue } from '@rnjb/core';
 import type { Scene, SceneNode } from './protocol.ts';
 
@@ -11,6 +12,8 @@ export interface SceneOptions {
   /** Document texts by message key; an unknown key is shown as `{key}`. */
   strings?: Record<string, string>;
   codeLabel?: string;
+  /** Shown inside a layout container that has nothing in it yet. */
+  emptyLabel?: string;
 }
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -130,8 +133,22 @@ export function buildScene(screen: Screen, options: SceneOptions = {}): Scene {
         ref: { package: node.ref.package, component: node.ref.component },
         props,
         style: styleOf(node.layout, node.spacing, options.tokens),
-        children: node.children.filter((child) => screen.nodes[child] !== undefined),
+        children: [],
       };
+      for (const child of node.children) {
+        const found = screen.nodes[child];
+        if (!found) continue;
+        if (found.kind === 'component' && found.slot) {
+          (entry.slots ??= {})[found.slot.prop] = {
+            id: child,
+            ...(found.slot.component ? { component: true as const } : {}),
+          };
+        } else entry.children.push(child);
+      }
+      if (isLayoutContainer(node.ref)) {
+        entry.container =
+          entry.children.length === 0 && options.emptyLabel ? { hint: options.emptyLabel } : {};
+      }
     } else {
       entry = {
         id,
@@ -145,6 +162,7 @@ export function buildScene(screen: Screen, options: SceneOptions = {}): Scene {
     nodes[id] = entry;
     for (let index = entry.children.length - 1; index >= 0; index--)
       stack.push(entry.children[index] as string);
+    for (const slot of Object.values(entry.slots ?? {})) stack.push(slot.id);
   }
   return { screenId: screen.id, rootId: screen.rootId, nodes };
 }

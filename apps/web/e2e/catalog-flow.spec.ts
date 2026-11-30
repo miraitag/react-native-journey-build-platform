@@ -10,7 +10,7 @@ test('extract a library, add its component to a screen and see it rendered for r
 
   await page.getByRole('tab', { name: 'Catálogo' }).click();
   await page.getByRole('button', { name: /extraer/i }).click();
-  await expect(page.getByText('@rnjb-fixture/ui: 1 componentes').first()).toBeVisible();
+  await expect(page.getByText('@rnjb-fixture/ui: 4 componentes').first()).toBeVisible();
 
   await page.getByRole('button', { name: 'Añadir Chip a la pantalla' }).click();
 

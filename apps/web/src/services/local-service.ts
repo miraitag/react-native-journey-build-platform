@@ -72,7 +72,13 @@ export interface RemoteSyncResult {
 class LocalServiceClient {
   private token: string | undefined;
 
-  private async request<T>(method: string, path: string, body?: unknown, auth = true): Promise<T> {
+  private async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    auth = true,
+    retried = false,
+  ): Promise<T> {
     if (auth && !this.token) await this.handshake();
     let response: Response;
     try {
@@ -91,8 +97,13 @@ class LocalServiceClient {
     const payload = (await response.json().catch(() => ({}))) as { error?: SerializedRnjbError };
     if (!response.ok) {
       const code = payload.error?.code;
-      if (code === 'RNJB-402') this.token = undefined;
-      throw new ServiceError(isErrorCode(code) ? code : 'RNJB-401', payload.error?.params ?? {});
+      if (code === 'RNJB-402') {
+        // The service restarted and has a new session token: ask for it and repeat once.
+        const stale = auth && this.token !== undefined && !retried;
+        this.token = undefined;
+        if (stale) return this.request<T>(method, path, body, auth, true);
+      }
+      throw new ServiceError(isErrorCode(code) ? code : 'RNJB-407', payload.error?.params ?? {});
     }
     return payload as T;
   }
@@ -181,6 +192,13 @@ class LocalServiceClient {
       'GET',
       `/v1/remotes/file?id=${encodeURIComponent(id)}&path=${encodeURIComponent(path)}`,
     );
+  /** The code an export would generate and where each screen's code goes; writes nothing. */
+  previewExport = (document: RnjbDocument) =>
+    this.request<{
+      files: Record<string, string>;
+      screenFiles: Record<string, { screen: string; viewModel: string; uiState: string }>;
+    }>('POST', '/v1/export/preview', { document });
+
   planExport = (document: RnjbDocument, target: string, scope: ExportScope) =>
     this.request<ExportPlanResult>('POST', '/v1/export/plan', { document, target, scope });
   applyExport = (

@@ -20,17 +20,18 @@ beforeEach(async () => {
   const workspace = path.join(tmp, 'workspace');
   root = path.join(tmp, 'ui-lib');
   await fs.mkdir(workspace);
-  await fs.mkdir(path.join(root, 'src'), { recursive: true });
+  // Real libraries keep components in folders: the source hash must walk them.
+  await fs.mkdir(path.join(root, 'src', 'components'), { recursive: true });
   await fs.writeFile(
     path.join(root, 'package.json'),
     JSON.stringify({ name: '@acme/ui', version: '1.2.3', source: 'src/index.ts' }),
   );
   await fs.writeFile(
     path.join(root, 'src', 'index.ts'),
-    "export { Chip } from './Chip';\nexport const SHIM = 1;\n",
+    "export { Chip } from './components/Chip';\nexport const SHIM = 1;\n",
   );
   await fs.writeFile(
-    path.join(root, 'src', 'Chip.tsx'),
+    path.join(root, 'src', 'components', 'Chip.tsx'),
     "import { View } from 'react-native';\nimport Svg from 'react-native-svg';\n" +
       'export function Chip() { return <View><Svg /></View>; }\n',
   );

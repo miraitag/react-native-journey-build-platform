@@ -13,6 +13,7 @@ export * from './move.ts';
 export * from './fragment.ts';
 export * from './flow.ts';
 export * from './nesting.ts';
+export * from './tree.ts';
 export * from './spacing.ts';
 export * from './history.ts';
 export * from './trash.ts';

@@ -1,10 +1,19 @@
 import {
+  escapeRegExp,
+  hookDeclaration,
+  hookVariables,
+  isEffectUsage,
+  isStateHook,
+  setterOf,
+  CONTENT_STYLE_KEYS,
+  isScrollView,
   deriveNames,
   toCamelCase,
   toPascalCase,
   type CodeBlock,
   type ComponentNode,
   type DocumentNode,
+  type Form,
   type FormField,
   type PropValue,
   type RnjbDocument,
@@ -13,7 +22,7 @@ import {
   type SpacingValue,
 } from '@rnjb/core';
 import { posix } from 'node:path';
-import type { ProfilePack, TeamConfig } from '@rnjb/pack-schema';
+import type { ComponentManifest, LibraryPack, ProfilePack, TeamConfig } from '@rnjb/pack-schema';
 import type { Files } from './plan.ts';
 
 /**
@@ -22,7 +31,7 @@ import type { Files } from './plan.ts';
  */
 
 export interface MissingCodec {
-  kind: 'component' | 'hook';
+  kind: 'component' | 'hook' | 'form';
   screen: string;
   name: string;
 }
@@ -31,6 +40,8 @@ export interface EmitResult {
   files: Files;
   /** Nodes or hooks nothing can emit; the export must stop and list them (§16.1). */
   missing: MissingCodec[];
+  /** Where each screen's code goes, by screen id: what the editor shows to say where a hook is. */
+  screenFiles: Record<string, { screen: string; viewModel: string; uiState: string }>;
 }
 
 /** Libraries the skills require as runtime `dependencies` when a form uses them (forms rule). */
@@ -167,6 +178,9 @@ function spacingValue(value: SpacingValue): string {
   return value.type === 'literal' ? String(value.value) : tokenRef(value.group, value.name);
 }
 
+/** The property an entry of `styleOf` sets: `alignItems` of `alignItems: 'center'`. */
+const styleKey = (entry: string) => entry.slice(0, entry.indexOf(':'));
+
 /** Style entries of a node, or none; tokens are imported when used. */
 function styleOf(node: ComponentNode, imports: Imports): string[] {
   const entries: string[] = [];
@@ -203,6 +217,7 @@ const BINDING_ROOTS = {
  */
 function childContent(value: PropValue, imports: Imports): string | undefined {
   if (value.type === 'string') return `{${imports.string(value.key)}}`;
+  if (value.type === 'expression') return `{${value.code}}`;
   if (value.type !== 'literal' || typeof value.value !== 'string') return undefined;
   const text = value.value;
   return /^[^\s{}<>&]([^{}<>&\n]*[^\s{}<>&])?$/.test(text) && !/\s{2}/.test(text)
@@ -224,7 +239,10 @@ function propOf(name: string, value: PropValue, imports: Imports): string {
     case 'icon':
       return attrString(name, value.name);
     case 'binding':
-      return `${name}={${access(BINDING_ROOTS[value.source], value.path)}}`;
+      // react-hook-form exposes a field's value through `watch`, not as a property of the form.
+      return value.source === 'form'
+        ? `${name}={form.watch(${q(value.path)})}`
+        : `${name}={${access(BINDING_ROOTS[value.source], value.path)}}`;
     case 'expression':
       return `${name}={${value.code}}`;
   }
@@ -235,14 +253,52 @@ class StyleSheetEntries {
   readonly entries: { key: string; body: string[] }[] = [];
   private readonly used = new Set<string>();
 
-  add(node: ComponentNode, body: string[]): string {
-    const base = toCamelCase(slugOf(node.name ?? node.ref.component)) || 'node';
+  add(node: ComponentNode, body: string[], suffix = ''): string {
+    const base = `${toCamelCase(slugOf(node.name ?? node.ref.component)) || 'node'}${suffix}`;
     let key = base;
     for (let n = 2; this.used.has(key); n += 1) key = `${base}${n}`;
     this.used.add(key);
     this.entries.push({ key, body });
     return key;
   }
+}
+
+/** A form field bound to a node, with the props its component takes the field through. */
+interface BoundField {
+  field: FormField;
+  binding: ComponentManifest['formBinding'];
+}
+
+/**
+ * Props that tie a control to its react-hook-form field. The names come from the component's
+ * `formBinding` in its library pack; without one, React Native's `TextInput` and `Switch` names.
+ */
+function fieldProps({ field, binding }: BoundField): [string, string][] {
+  const boolean = field.type === 'boolean';
+  const value = binding?.value ?? 'value';
+  const onChange = binding?.onChange ?? (boolean ? 'onValueChange' : 'onChangeText');
+  // A binding that names only `error` keeps the default value props, `onBlur` included.
+  const named = binding?.value !== undefined || binding?.onChange !== undefined;
+  const onBlur = named ? binding?.onBlur : boolean ? undefined : 'onBlur';
+  const number = field.type === 'number';
+  return [
+    ...(binding?.error
+      ? [[binding.error, `${binding.error}={fieldState.error?.message}`] as [string, string]]
+      : []),
+    ...(onBlur ? [[onBlur, `${onBlur}={field.onBlur}`] as [string, string]] : []),
+    [
+      onChange,
+      number
+        ? `${onChange}={(text) => field.onChange(Number(text))}`
+        : `${onChange}={field.onChange}`,
+    ],
+    [
+      value,
+      number
+        ? `${value}={field.value === undefined ? '' : String(field.value)}`
+        : `${value}={field.value}`,
+    ],
+  ];
 }
 
 function emitNode(
@@ -252,6 +308,9 @@ function emitNode(
   styles: StyleSheetEntries,
   missing: MissingCodec[],
   depth: number,
+  /** Form fields by the node they are bound to: the node is rendered through a `Controller`. */
+  fields: ReadonlyMap<string, BoundField> = new Map(),
+  bound?: BoundField,
 ): string {
   const node: DocumentNode | undefined = screen.nodes[id];
   const pad = '  '.repeat(depth);
@@ -266,33 +325,81 @@ function emitNode(
     missing.push({ kind: 'component', screen: screen.name, name: node.name ?? node.id });
     return '';
   }
+  const field = fields.get(id);
+  if (field && !bound) {
+    imports.add('react-hook-form', 'Controller');
+    const control = emitNode(screen, id, imports, styles, missing, depth + 2, fields, field);
+    return `${pad}<Controller\n${pad}  control={form.control}\n${pad}  name=${q(field.field.name)}\n${pad}  render={({ ${field.binding?.error ? 'field, fieldState' : 'field'} }) => (\n${control}\n${pad}  )}\n${pad}/>`;
+  }
   imports.add(pkg, component);
+  // Children that fill a prop of this node (`icon`) are written in that prop, not as content.
+  const slotted = new Map<string, string>();
+  const inner: string[] = [];
+  for (const child of node.children) {
+    const found = screen.nodes[child];
+    if (found?.kind === 'component' && found.slot) {
+      const jsx = emitNode(screen, child, imports, styles, missing, depth + 2, fields);
+      if (jsx) {
+        const open = found.slot.component ? '{() => (' : '{';
+        const close = found.slot.component ? ')}' : '}';
+        slotted.set(found.slot.prop, `${found.slot.prop}=${open}\n${jsx}\n${pad}  ${close}`);
+      }
+    } else inner.push(child);
+  }
   // A text `children` without child nodes is written as content: `<Text>Hola</Text>`.
   const { children: childrenProp, ...otherProps } = node.props;
   const content =
-    node.children.length === 0 && childrenProp ? childContent(childrenProp, imports) : undefined;
-  const attrs = Object.entries(content === undefined ? node.props : otherProps)
+    inner.length === 0 && childrenProp ? childContent(childrenProp, imports) : undefined;
+  const controlled = bound ? fieldProps(bound) : [];
+  const attrs = [
+    ...Object.entries(content === undefined ? node.props : otherProps)
+      // A slot, or the form field it is bound to, wins over a value left in the same prop.
+      .filter(([name]) => !slotted.has(name) && !controlled.some(([taken]) => taken === name))
+      .map(([name, value]): [string, string] => [name, propOf(name, value, imports)]),
+    ...slotted,
+    ...controlled,
+  ]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, value]) => propOf(name, value, imports));
+    .map(([, text]) => text);
   const style = styleOf(node, imports);
-  if (style.length > 0) attrs.push(`style={styles.${styles.add(node, style)}}`);
+  // A ScrollView lays its children out in its content: that part goes to `contentContainerStyle`.
+  const scroll = isScrollView(node.ref);
+  const own = scroll ? style.filter((entry) => !CONTENT_STYLE_KEYS.has(styleKey(entry))) : style;
+  const inside = scroll ? style.filter((entry) => CONTENT_STYLE_KEYS.has(styleKey(entry))) : [];
+  if (inside.length > 0)
+    attrs.push(`contentContainerStyle={styles.${styles.add(node, inside, 'Content')}}`);
+  if (own.length > 0) attrs.push(`style={styles.${styles.add(node, own)}}`);
   const open = [component, ...attrs].join(' ');
-  const children = node.children
-    .map((child) => emitNode(screen, child, imports, styles, missing, depth + 1))
+  const children = inner
+    .map((child) => emitNode(screen, child, imports, styles, missing, depth + 1, fields))
     .filter(Boolean);
   if (content !== undefined) return `${pad}<${open}>${content}</${component}>`;
   if (children.length === 0) return `${pad}<${open} />`;
   return `${pad}<${open}>\n${children.join('\n')}\n${pad}</${component}>`;
 }
 
-/** Binding roots the screen's JSX reads (`uiState`, `form`, `handlers`, `routeParams`). */
-function rootsUsed(screen: Screen): string[] {
-  const roots = new Set<string>();
+/**
+ * What the screen's JSX reads from its view model: binding roots (`uiState`, `form`, `handlers`,
+ * `routeParams`), `form` when a control is bound to a field, and any name the view model exposes
+ * (a hook result such as `cartResult`) that an expression or a code node mentions.
+ */
+function rootsUsed(screen: Screen, exposed: readonly string[], boundFields: boolean): string[] {
+  const roots = new Set<string>(boundFields ? ['form'] : []);
+  const code: string[] = [];
   for (const node of Object.values(screen.nodes)) {
-    if (node.kind !== 'component') continue;
-    for (const value of Object.values(node.props))
+    if (node.kind === 'code') {
+      code.push(node.code.source);
+      continue;
+    }
+    for (const value of Object.values(node.props)) {
       if (value.type === 'binding') roots.add(BINDING_ROOTS[value.source]);
+      else if (value.type === 'expression') code.push(value.code);
+    }
   }
+  const text = code.join('\n');
+  // Not after a dot: `route.params.count` does not read the hook result `count`.
+  for (const name of exposed)
+    if (new RegExp(`(?<![\\w$.])${escapeRegExp(name)}\\b`).test(text)) roots.add(name);
   return [...roots].sort(byName);
 }
 
@@ -410,13 +517,14 @@ function emitViewModel(
   paths: ScreenPaths,
   layout: Layout,
   route: RouteInfo,
+  /** Filled with the names the view model returns, for the screen to read. */
+  exposed: string[] = [],
 ): string {
   const routeName = route.routes.get(screen.id) as string;
   const imports = new Imports(paths.viewModel, layout);
   const hookLines: string[] = [];
   const setupLines: string[] = [];
   const returned = ['handlers', 'uiState'];
-  const names = new Set([...returned, 'form', 'routeParams', 'navigation', 'route']);
 
   imports.add('react', 'useState');
   imports.local(paths.uiState, `${routeName}UiState`, true);
@@ -475,16 +583,7 @@ function emitViewModel(
     returned.push('form');
   }
 
-  // One variable per hook id, so dependencies point at the right one when a hook repeats.
-  const variables = new Map<string, string>();
-  for (const hook of screen.logic.hooks) {
-    if (!hook.hook || !hook.library) continue;
-    const base = `${toCamelCase(slugOf(hook.hook.replace(/^use/, '')))}Result`;
-    let variable = base;
-    for (let n = 2; names.has(variable); n += 1) variable = `${base}${n}`;
-    names.add(variable);
-    variables.set(hook.id, variable);
-  }
+  const variables = hookVariables(screen);
   for (const hook of screen.logic.hooks) {
     if (!hook.hook || !hook.library) {
       missing.push({ kind: 'hook', screen: screen.name, name: hook.hook || hook.id });
@@ -493,21 +592,23 @@ function emitViewModel(
     imports.add(hook.library, hook.hook);
     const variable = variables.get(hook.id) as string;
     const deps = hook.dependencies
-      .filter((id) => !screen.logic.hooks.find((other) => other.id === id)?.body)
       .map((id) => variables.get(id))
       .filter((name) => name !== undefined);
-    if (hook.body) {
-      blockImports(imports, hook.body);
+    if (isEffectUsage(hook)) {
+      if (hook.body) blockImports(imports, hook.body);
+      const body = (hook.body?.source ?? '')
+        .split('\n')
+        .filter((line) => line.trim() !== '')
+        .map((line) => `    ${line}`)
+        .join('\n');
       hookLines.push(
-        `  ${hook.hook}(() => {\n${hook.body.source
-          .split('\n')
-          .map((line) => `    ${line}`)
-          .join('\n')}\n  }, [${deps.join(', ')}]);`,
+        body
+          ? `  ${hook.hook}(() => {\n${body}\n  }, [${deps.join(', ')}]);`
+          : `  ${hook.hook}(() => {}, [${deps.join(', ')}]);`,
       );
     } else {
-      const args = Object.values(hook.bindings).join(', ');
-      hookLines.push(`  const ${variable} = ${hook.hook}(${args});`);
-      returned.push(variable);
+      hookLines.push(`  ${hookDeclaration(hook, variable)}`);
+      returned.push(variable, ...(isStateHook(hook) ? [setterOf(variable)] : []));
     }
   }
 
@@ -527,6 +628,7 @@ function emitViewModel(
     return block.source;
   });
 
+  exposed.push(...returned);
   return `${imports.render()}${blocks.length > 0 ? `${blocks.join('\n\n')}\n\n` : ''}export function use${routeName}ScreenViewModel() {
 ${setupLines.join('\n')}
 ${hookLines.join('\n')}${hookLines.length > 0 ? '\n' : ''}  const handlers = {
@@ -549,12 +651,31 @@ function emitScreen(
   missing: MissingCodec[],
   paths: ScreenPaths,
   layout: Layout,
+  exposed: readonly string[],
+  form: Form | undefined,
+  libraries: readonly LibraryPack[],
 ): string {
   const imports = new Imports(paths.screen, layout);
   const styles = new StyleSheetEntries();
   imports.local(paths.viewModel, `use${pascal}ScreenViewModel`);
-  const body = emitNode(screen, screen.rootId, imports, styles, missing, 2);
-  const roots = rootsUsed(screen);
+  // Only the view model's form exists at runtime: its fields are the ones a control can bind.
+  const fields = new Map<string, BoundField>();
+  for (const field of form?.fields ?? []) {
+    const node = field.nodeId === undefined ? undefined : screen.nodes[field.nodeId];
+    if (!node) continue;
+    const manifest =
+      node.kind === 'component'
+        ? libraries
+            .find((pack) => pack.package === node.ref.package)
+            ?.components.find((component) => component.name === node.ref.component)
+        : undefined;
+    fields.set(node.id, { field, binding: manifest?.formBinding });
+  }
+  const body = emitNode(screen, screen.rootId, imports, styles, missing, 2, fields);
+  const roots = rootsUsed(screen, exposed, fields.size > 0);
+  // A prop bound to a field of a form the screen no longer has would read an undefined `form`.
+  if (!form && roots.includes('form'))
+    missing.push({ kind: 'form', screen: screen.name, name: 'form.watch' });
   const viewModel =
     roots.length > 0
       ? `  const { ${roots.join(', ')} } = use${pascal}ScreenViewModel();`
@@ -637,6 +758,8 @@ function importedPackages(files: Files): string[] {
 export interface EmitOptions {
   /** The team's dependency template (`rnjb.team.json`, §7.6); the profile's when absent. */
   dependencyTemplate?: TeamConfig['dependencyTemplate'];
+  /** The workspace's library packs: each bound control takes its field through `formBinding`. */
+  libraries?: readonly LibraryPack[];
 }
 
 /** A type text with the journey's model names turned into their `DomainModel` symbols. */
@@ -813,12 +936,28 @@ export function emitProject(
     files[`${schemasDir}/create-yup.schema.ts`] =
       `import type * as yup from 'yup';\n\n/** Types a schema with its form fields model (schemas rule). */\nexport const createYupSchema = <T extends object>(schema: yup.ObjectSchema<T>) => schema;\n`;
   }
+  const screenFiles: EmitResult['screenFiles'] = {};
   for (const screen of doc.screens) {
     const slug = slugs.get(screen.id) as string;
     const pascal = toPascalCase(slug);
     const paths = screenPaths(slug);
-    files[paths.screen] = emitScreen(screen, pascal, missing, paths, layout);
-    files[paths.viewModel] = emitViewModel(doc, screen, missing, paths, layout, route);
+    screenFiles[screen.id] = {
+      screen: paths.screen,
+      viewModel: paths.viewModel,
+      uiState: paths.uiState,
+    };
+    const exposed: string[] = [];
+    files[paths.viewModel] = emitViewModel(doc, screen, missing, paths, layout, route, exposed);
+    files[paths.screen] = emitScreen(
+      screen,
+      pascal,
+      missing,
+      paths,
+      layout,
+      exposed,
+      doc.forms.find((form) => form.screenId === screen.id),
+      options.libraries ?? [],
+    );
     files[paths.uiState] = emitUiState(screen, pascal);
     const schema = emitSchema(doc, screen, paths, layout);
     if (schema) files[paths.schema] = schema;
@@ -915,5 +1054,5 @@ ${doc.screens
   )}\n`;
   if (npmrc && npmrc.length > 0) files['.npmrc'] = `${npmrc.join('\n')}\n`;
 
-  return { files, missing };
+  return { files, missing, screenFiles };
 }

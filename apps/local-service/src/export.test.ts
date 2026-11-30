@@ -5,7 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { applyBasicJourney, createDocument, type CommandContext } from '@rnjb/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { applyDocumentExport, planDocumentExport, runChecks } from './export.ts';
+import {
+  applyDocumentExport,
+  planDocumentExport,
+  previewDocumentExport,
+  runChecks,
+} from './export.ts';
 
 let tmp: string;
 beforeEach(async () => {
@@ -46,6 +51,16 @@ const confirmAll = async (
 };
 
 describe('export', () => {
+  it('previews the formatted code and where each screen goes, writing nothing', async () => {
+    const { files, screenFiles } = await previewDocumentExport(document);
+    const screen = document.screens[0];
+    if (!screen) throw new Error('expected a screen');
+    const where = screenFiles[screen.id];
+    expect(where?.viewModel).toMatch(/\.view-model\.ts$/);
+    expect(files[where?.viewModel as string]).toContain('ScreenViewModel()');
+    expect(await fs.readdir(tmp)).toEqual([]);
+  });
+
   it('plans a folder that does not exist yet as all new files', async () => {
     const { plan, missing } = await planDocumentExport(document, undefined, 'project');
     expect(missing).toEqual([]);
@@ -63,6 +78,8 @@ describe('export', () => {
     expect(written.length).toBeGreaterThan(5);
     const lock = JSON.parse(await fs.readFile(path.join(tmp, '.rnjb/export.lock.json'), 'utf8'));
     expect(lock.profile.id).toBe('feature-library');
+    const source = await fs.readFile(path.join(tmp, `.rnjb/${document.meta.slug}.rnjb`), 'utf8');
+    expect(JSON.parse(source).meta.slug).toBe(document.meta.slug);
 
     const again = await planDocumentExport(document, tmp, 'project');
     expect(again.hasLock).toBe(true);

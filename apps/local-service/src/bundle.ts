@@ -75,16 +75,20 @@ async function findSourceEntry(root: string, json: Record<string, unknown>): Pro
 }
 
 /** Hash of the entry's directory tree (without `node_modules`), so edits invalidate the cache. */
-async function hashSources(directory: string, hash = createHash('sha1')): Promise<string> {
-  const entries = (await fs.readdir(directory, { withFileTypes: true })).sort((a, b) =>
-    a.name.localeCompare(b.name),
-  );
-  for (const entry of entries) {
-    if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
-    const full = path.join(directory, entry.name);
-    if (entry.isDirectory()) await hashSources(full, hash);
-    else if (entry.isFile()) hash.update(entry.name).update(await fs.readFile(full));
-  }
+async function hashSources(root: string): Promise<string> {
+  const hash = createHash('sha1');
+  const walk = async (directory: string): Promise<void> => {
+    const entries = (await fs.readdir(directory, { withFileTypes: true })).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const entry of entries) {
+      if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+      const full = path.join(directory, entry.name);
+      if (entry.isDirectory()) await walk(full);
+      else if (entry.isFile()) hash.update(entry.name).update(await fs.readFile(full));
+    }
+  };
+  await walk(root);
   return hash.digest('hex');
 }
 

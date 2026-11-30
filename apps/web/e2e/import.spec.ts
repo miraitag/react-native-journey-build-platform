@@ -20,7 +20,8 @@ test('importing analyses first, writes only after confirming, and opens the jour
   await expect(exporting).toBeHidden();
 
   await page.getByRole('button', { name: 'Importar', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Importar una feature library' });
+  const dialog = page.getByRole('dialog', { name: 'Importar', exact: true });
+  await dialog.getByRole('radio', { name: 'Carpeta local' }).click();
   await dialog.getByRole('button', { name: 'Examinar' }).click();
   await dialog.getByRole('button', { name: 'import-source' }).click();
   await dialog.getByRole('button', { name: 'Elegir esta carpeta' }).click();

@@ -77,6 +77,12 @@
   --color-info-fg: var(--info-fg);
   --color-info-subtle: var(--info-subtle);
   --color-info-line: var(--info-line);
+  --color-kind-value: var(--kind-value);
+  --color-kind-effect: var(--kind-effect);
+  --color-kind-form: var(--kind-form);
+  --color-kind-nav: var(--kind-nav);
+  --color-kind-model: var(--kind-model);
+  --color-kind-code: var(--kind-code);
 
   --shadow-popover: var(--shadow-popover);
   --shadow-frame: var(--shadow-frame);

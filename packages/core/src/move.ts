@@ -1,5 +1,6 @@
 import type { Screen } from './entities.ts';
-import { checkNesting, type InsertionTarget, type NestingInfo } from './nesting.ts';
+import { parentsOf } from './tree.ts';
+import { placeIn, type InsertionTarget, type NestingInfo } from './nesting.ts';
 
 /** Where a dragged layer lands relative to the row it is dropped on. */
 export type DropPosition = 'before' | 'inside' | 'after';
@@ -18,10 +19,7 @@ export function planMove(
   infoOf: (nodeId: string) => NestingInfo | undefined,
 ): InsertionTarget | undefined {
   if (nodeId === screen.rootId || nodeId === targetId || !screen.nodes[targetId]) return undefined;
-  const parentOf = new Map<string, string>();
-  for (const node of Object.values(screen.nodes)) {
-    for (const childId of node.children) parentOf.set(childId, node.id);
-  }
+  const parentOf = parentsOf(screen);
   // Dropping into its own subtree would create a cycle.
   for (let id: string | undefined = targetId; id !== undefined; id = parentOf.get(id)) {
     if (id === nodeId) return undefined;
@@ -29,7 +27,8 @@ export function planMove(
   const parentId = position === 'inside' ? targetId : parentOf.get(targetId);
   const parent = parentId === undefined ? undefined : screen.nodes[parentId];
   if (parentId === undefined || parent?.kind !== 'component') return undefined;
-  if (!checkNesting(infoOf(parentId), infoOf(nodeId)).ok) return undefined;
+  const place = placeIn(screen, parentId, infoOf(parentId), infoOf(nodeId), nodeId);
+  if (!place) return undefined;
 
   const siblings = parent.children;
   let index =
@@ -39,6 +38,9 @@ export function planMove(
   const current = siblings.indexOf(nodeId);
   // `moveNode` removes the node first, so a later slot shifts one place up.
   if (current !== -1 && current < index) index -= 1;
-  if (current !== -1 && current === index) return undefined;
-  return { parentId, index };
+  const node = screen.nodes[nodeId];
+  const slotNow = node?.kind === 'component' ? node.slot?.prop : undefined;
+  // Same place and same role (child, or the same slot): nothing to do.
+  if (current !== -1 && current === index && slotNow === place.slot?.prop) return undefined;
+  return { parentId, index, ...place };
 }

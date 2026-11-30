@@ -1,10 +1,9 @@
 import { useState, type ReactNode } from 'react';
-import { ArrowLeftRight, Plus, X } from 'lucide-react';
+import { Anchor, ArrowLeftRight, Link2, ListChecks, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   convertPropToString,
   defaultPropValue,
-  setProp,
   setString,
   type Command,
   type ComponentNode,
@@ -25,12 +24,16 @@ import {
 import { useT } from '../app/preferences.ts';
 import { CommitInput } from './CommitInput.tsx';
 import { convertedValue, convertibleTypes, seedText, tokenOptions } from './prop-conversion.ts';
+import { setPropCommand } from './prop-combinations.ts';
 import { literalToInput, orderPropNames, parseLiteralInput } from './prop-editing.ts';
+import type { PropSource } from './prop-sources.ts';
 
 type PropManifest = ComponentManifest['props'][number];
 
 interface PropsEditorProps {
   node: ComponentNode;
+  /** Hook results and form fields of the screen a prop can be connected to. */
+  sources?: readonly PropSource[] | undefined;
   screenId: string;
   manifest: ComponentManifest | undefined;
   /** Library pack of the node: source of tokens and icon names. */
@@ -107,6 +110,7 @@ const FILTER_FROM = 12;
  */
 export function PropsEditor({
   node,
+  sources = [],
   screenId,
   manifest,
   pack,
@@ -133,7 +137,7 @@ export function PropsEditor({
   }
 
   const set = (name: string, value: PropValue | undefined) =>
-    onRun(setProp(screenId, node.id, name, value));
+    onRun(setPropCommand(screenId, node, manifest, name, value));
   const convertTypes = (name: string, current: PropValueType) =>
     convertibleTypes(name, byName.get(name), manifest, pack, current);
   const convert = (name: string, target: PropValueType) => {
@@ -275,9 +279,32 @@ export function PropsEditor({
                 {name}
               </dt>
               <dd className="min-w-0">{control}</dd>
-              {editable && value !== undefined && (
+              {editable && (
                 <span className="flex">
-                  {convertTypes(name, value.type).length > 0 && (
+                  {sources.length > 0 && (
+                    <Menu>
+                      <MenuTrigger asChild>
+                        <IconButton
+                          label={i18n.t('editor.inspector.connect', { name })}
+                          icon={<Link2 size={12} />}
+                        />
+                      </MenuTrigger>
+                      <MenuContent align="end">
+                        {sources.map((source) => (
+                          <MenuItem key={source.label} onSelect={() => set(name, source.value)}>
+                            {source.kind === 'hook' ? (
+                              <Anchor size={12} aria-hidden />
+                            ) : (
+                              <ListChecks size={12} aria-hidden />
+                            )}
+                            <span className="font-mono">{source.label}</span>
+                            <span className="text-fg-subtle">{source.origin}</span>
+                          </MenuItem>
+                        ))}
+                      </MenuContent>
+                    </Menu>
+                  )}
+                  {value !== undefined && convertTypes(name, value.type).length > 0 && (
                     <Menu>
                       <MenuTrigger asChild>
                         <IconButton
@@ -294,11 +321,13 @@ export function PropsEditor({
                       </MenuContent>
                     </Menu>
                   )}
-                  <IconButton
-                    label={i18n.t('editor.inspector.clearProp', { name })}
-                    icon={<X size={12} />}
-                    onClick={() => set(name, undefined)}
-                  />
+                  {value !== undefined && (
+                    <IconButton
+                      label={i18n.t('editor.inspector.clearProp', { name })}
+                      icon={<X size={12} />}
+                      onClick={() => set(name, undefined)}
+                    />
+                  )}
                 </span>
               )}
             </div>

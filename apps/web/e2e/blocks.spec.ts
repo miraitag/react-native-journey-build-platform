@@ -30,4 +30,24 @@ test('a selection saved as a block can be added again as one unit', async ({ pag
   await page.getByRole('tab', { name: 'Capas' }).click();
   await expect(chips).toHaveCount(4);
   await expect(tree.getByRole('button', { name: 'View', exact: true })).toHaveCount(1);
+
+  // The block itself can be renamed and deleted from its menu; deleting can be undone.
+  await page.getByRole('tab', { name: 'Bloques' }).click();
+  await panel.getByRole('button', { name: `Acciones de ${name}` }).click();
+  await page.getByRole('menuitem', { name: 'Renombrar' }).click();
+  const renamed = `${name} bis`;
+  await panel.getByRole('textbox', { name: 'Renombrar' }).fill(renamed);
+  await page.keyboard.press('Enter');
+  const added = panel.getByRole('button', { name: `Añadir ${renamed} a la pantalla` });
+  await expect(added).toBeVisible();
+
+  await panel.getByRole('button', { name: `Acciones de ${renamed}` }).click();
+  await page.getByRole('menuitem', { name: 'Eliminar' }).click();
+  await expect(added).toBeHidden();
+  await page
+    .getByRole('listitem')
+    .filter({ hasText: `Bloque «${renamed}» eliminado` })
+    .getByRole('button', { name: 'Deshacer' })
+    .click();
+  await expect(added).toBeVisible();
 });

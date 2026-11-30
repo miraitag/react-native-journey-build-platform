@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { RnjbError } from '@rnjb/core';
-import type { ComponentManifest, PropManifest } from '@rnjb/pack-schema';
+import type { ComponentManifest, HookManifest, PropManifest } from '@rnjb/pack-schema';
 import { analyse, ts, type Analysis } from '@rnjb/ts-analysis';
 
 /**
@@ -17,6 +17,8 @@ export interface ExtractedLibrary {
   /** Entry point relative to the library root, with `/` separators. */
   entry: string;
   components: ComponentManifest[];
+  /** Exported `use*` functions, with their signature and JSDoc. */
+  hooks: HookManifest[];
 }
 
 export interface ExtractOptions {
@@ -111,7 +113,41 @@ export async function extractManifest(
     packageVersion: pkg.version,
     entry: path.relative(root, entryFile).split(path.sep).join('/'),
     components,
+    hooks: extractHooks(analysis, pkg.name),
   };
+}
+
+const HOOK_NAME = /^use[A-Z0-9]/;
+
+/** Exported functions named `use*`: what a screen of this library's users can call. */
+export function extractHooks({ checker, entry }: Analysis, library: string): HookManifest[] {
+  const moduleSymbol = checker.getSymbolAtLocation(entry);
+  if (!moduleSymbol) return [];
+  const hooks: HookManifest[] = [];
+  for (const exported of checker.getExportsOfModule(moduleSymbol)) {
+    if (!HOOK_NAME.test(exported.name)) continue;
+    const symbol =
+      exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
+    const declaration = symbol.valueDeclaration ?? symbol.declarations?.[0];
+    if (!declaration || !(symbol.flags & ts.SymbolFlags.Value)) continue;
+    const [signature] = checker.getTypeOfSymbolAtLocation(symbol, declaration).getCallSignatures();
+    if (!signature) continue;
+    const description = ts
+      .displayPartsToString(symbol.getDocumentationComment(checker))
+      .trim()
+      .split(/\n\s*\n/)[0];
+    hooks.push({
+      name: exported.name,
+      importPath: library,
+      library,
+      signature: `${exported.name}${checker.signatureToString(signature)}`,
+      // An effect takes a callback the screen writes (`useFocusEffect(() => …)`).
+      isEffect: /Effect$/.test(exported.name),
+      allowedLayers: ['presentation'],
+      ...(description ? { description } : {}),
+    });
+  }
+  return hooks.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // ---------------------------------------------------------------------------
@@ -164,16 +200,62 @@ function extractComponents(
     const variantProps = manifestProps
       .filter((prop) => prop.kind === 'enum')
       .map((prop) => prop.name);
+    const combinations =
+      props === 'none'
+        ? []
+        : combinationsOf(
+            checker,
+            props,
+            declaration,
+            manifestProps.map((prop) => prop.name),
+          );
     components.push({
       name,
       ...(category ? { category } : {}),
       origin: 'extracted',
       props: manifestProps,
       ...(variantProps.length > 0 ? { variantProps } : {}),
+      ...(combinations.length > 1 ? { combinations } : {}),
       nesting: { acceptsChildren: manifestProps.some((prop) => prop.name === 'children') },
     });
   }
   return components.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Props typed as a union of shapes admit only some values together (an icon `name` per
+ * `category`). Each shape gives the literals it admits for its enum props, and none for any prop
+ * it forbids (`customSize?: never` unless `size` is `'custom'`).
+ */
+function combinationsOf(
+  checker: ts.TypeChecker,
+  props: ts.Type,
+  declaration: ts.Declaration,
+  names: readonly string[],
+): Record<string, (string | number)[]>[] {
+  if (!props.isUnion() || names.length === 0) return [];
+  const seen = new Set<string>();
+  const combinations: Record<string, (string | number)[]>[] = [];
+  for (const member of props.types) {
+    const combination: Record<string, (string | number)[]> = {};
+    for (const name of names) {
+      const symbol = member.getProperty(name);
+      if (!symbol) continue;
+      const type = checker.getNonNullableType(
+        checker.getTypeOfSymbolAtLocation(symbol, declaration),
+      );
+      if (type.flags & ts.TypeFlags.Never) combination[name] = [];
+      else {
+        const { kind, options } = classify(type, '');
+        if (kind === 'enum' && options) combination[name] = options;
+      }
+    }
+    const key = JSON.stringify(combination);
+    if (Object.keys(combination).length === 0 || seen.has(key)) continue;
+    seen.add(key);
+    combinations.push(combination);
+  }
+  return combinations;
 }
 
 /** The props type of a function, class or wrapped (memo / forwardRef) component. */
@@ -220,15 +302,47 @@ function propManifest(
       : checker.typeToString(type, declaration, ts.TypeFormatFlags.NoTruncation);
   const { kind, options } = classify(type, written);
   const fallback = defaults.get(prop.name);
+  const slot = prop.name === 'children' ? undefined : slotOf(checker, type, written);
   return {
     name: prop.name,
     type: written,
     kind,
     ...(options ? { options } : {}),
+    ...(slot ? { slot } : {}),
     optional,
     ...(fallback !== undefined ? { default: fallback } : {}),
     origin: 'extracted',
   };
+}
+
+const ELEMENT_NAMES = new Set(['ReactElement', 'ReactPortal', 'Element', 'ReactNode']);
+const COMPONENT_TYPE = /\b(ComponentType|FC|FunctionComponent|ComponentClass|ElementType)\b/;
+
+/** Whether a value of `type` is something React renders: an element, or a union that admits one. */
+function isRendered(type: ts.Type, depth = 0): boolean {
+  if (ELEMENT_NAMES.has((type.aliasSymbol ?? type.getSymbol())?.name ?? '')) return true;
+  return depth < 2 && type.isUnion() && type.types.some((member) => isRendered(member, depth + 1));
+}
+
+/**
+ * A prop that takes another component, read from the type itself so an alias (`icon: IconType`)
+ * counts too: a value React renders is an `element`; a function or class that produces one (a
+ * component type, a render prop) is a `component`. The written text decides when React's types
+ * are not installed next to the library.
+ */
+function slotOf(checker: ts.TypeChecker, type: ts.Type, written: string): PropManifest['slot'] {
+  const members = type.isUnion() ? type.types : [type];
+  const produces = (member: ts.Type) =>
+    member.getCallSignatures().some((signature) => {
+      const returned = signature.getReturnType();
+      return isRendered(returned) || NODE_TYPE.test(checker.typeToString(returned));
+    }) ||
+    member
+      .getConstructSignatures()
+      .some((signature) => signature.getReturnType().getProperty('render') !== undefined);
+  if (members.some(produces) || COMPONENT_TYPE.test(written)) return 'component';
+  if (NODE_TYPE.test(written)) return written.includes('=>') ? 'component' : 'element';
+  return isRendered(type) ? 'element' : undefined;
 }
 
 function classify(

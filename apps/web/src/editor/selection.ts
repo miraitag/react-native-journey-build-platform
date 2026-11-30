@@ -1,4 +1,4 @@
-import type { Screen } from '@rnjb/core';
+import { parentsOf, type Screen } from '@rnjb/core';
 import type { ViewState } from '../app/tabs-store.ts';
 
 /** Selected node ids of the tab: the primary one first. */
@@ -43,8 +43,7 @@ export function navigateSelection(
   move: SelectionMove,
 ): NodeSelection | undefined {
   const current = view.selectedNodeId;
-  const parentOf = (id: string) =>
-    Object.values(screen.nodes).find((node) => node.children.includes(id))?.id;
+  const parentOf = (id: string) => parentsOf(screen).get(id);
   if (!current || !screen.nodes[current]) {
     const top = screen.nodes[screen.rootId]?.children ?? [];
     return move === 'children' || move === 'siblings'

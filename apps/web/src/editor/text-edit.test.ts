@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DocumentNode } from '@rnjb/core';
-import { textPropOf } from './text-edit.ts';
+import { textPropHolding, textPropOf } from './text-edit.ts';
 
 const node = (props: Record<string, unknown>): DocumentNode =>
   ({
@@ -43,5 +43,30 @@ describe('textPropOf', () => {
     expect(
       textPropOf({ kind: 'code', id: 'c', children: [] } as unknown as DocumentNode, {}),
     ).toBeUndefined();
+  });
+});
+
+describe('textPropHolding', () => {
+  const sheet: DocumentNode = {
+    id: 'n',
+    kind: 'component',
+    ref: { package: 'ui', component: 'Sheet', version: '1' },
+    props: {
+      header: { type: 'literal', value: 'Confirma' },
+      body: { type: 'string', key: 'sheet.body' },
+      count: { type: 'literal', value: 3 },
+    },
+    children: [],
+    layout: {},
+    spacing: {},
+  };
+
+  it('finds the prop whose text is the one drawn, literal or document string', () => {
+    const strings = { 'sheet.body': 'Revisa los datos' };
+    expect(textPropHolding(sheet, strings, 'Confirma')).toBe('header');
+    expect(textPropHolding(sheet, strings, ' Revisa los datos ')).toBe('body');
+    // A text the component made up, or a number, is not a prop to edit in place.
+    expect(textPropHolding(sheet, strings, 'CONFIRMA')).toBeUndefined();
+    expect(textPropHolding(sheet, strings, '3')).toBeUndefined();
   });
 });

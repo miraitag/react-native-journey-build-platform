@@ -41,6 +41,7 @@ export const ERROR_CATALOG = {
   'RNJB-404': { severity: 'error' }, // file not found
   'RNJB-405': { severity: 'error' }, // settings invalid
   'RNJB-406': { severity: 'error' }, // repository to import could not be cloned
+  'RNJB-407': { severity: 'error' }, // unexpected failure inside the service
   // Workspace (§6.1)
   'RNJB-501': { severity: 'warning' }, // workspace not configured
   'RNJB-502': { severity: 'error' }, // package.json invalid on import

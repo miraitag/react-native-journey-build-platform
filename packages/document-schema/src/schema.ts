@@ -149,6 +149,9 @@ export const nodeSchema: z.ZodType<DocumentNode> = z.discriminatedUnion('kind', 
     id,
     kind: z.literal('component'),
     name: z.string().optional(),
+    slot: z
+      .strictObject({ prop: z.string().min(1), component: z.literal(true).optional() })
+      .optional(),
     ref: componentRefSchema,
     props: z.record(z.string(), propValueSchema),
     children: z.array(id),
@@ -173,9 +176,14 @@ const stateSchema: z.ZodType<ScreenState> = z.strictObject({
 const hookUsageSchema: z.ZodType<HookUsage> = z.strictObject({
   id,
   hook: z.string().min(1),
+  name: z
+    .string()
+    .regex(/^[A-Za-z_$][\w$]*$/)
+    .optional(),
   library: z.string().min(1),
   version: semverish,
   bindings: z.record(z.string(), z.string()),
+  argOrder: z.array(z.string()).optional(),
   dependencies: z.array(z.string()),
   body: codeBlockSchema.optional(),
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createShims } from './shim-modules.ts';
 
+let renders = 0;
 const React = {
   createElement: (type: unknown, props?: unknown, ...children: unknown[]) => ({
     type,
@@ -11,6 +12,12 @@ const React = {
   useContext: () => undefined,
   useRef: <T>(value: T) => ({ current: value }),
   useCallback: <T>(callback: T) => callback,
+  useReducer: (_reducer: unknown, initial: number): [number, () => void] => [
+    initial,
+    () => {
+      renders += 1;
+    },
+  ],
 };
 const RN = {
   View: 'View',
@@ -66,7 +73,7 @@ describe('native module shims (§7.4)', () => {
   it('reanimated keeps hooks callable and animations resolve to their target value', () => {
     expect(call('react-native-reanimated', 'withTiming', 5)).toBe(5);
     expect(call('react-native-reanimated', 'withSequence', 1, 2, 3)).toBe(3);
-    expect(call('react-native-reanimated', 'useSharedValue', 0)).toEqual({ value: 0 });
+    expect(call('react-native-reanimated', 'useSharedValue', 0)).toMatchObject({ value: 0 });
     expect(call('react-native-reanimated', 'useAnimatedStyle', () => ({ opacity: 1 }))).toEqual({
       opacity: 1,
     });
@@ -102,5 +109,21 @@ describe('native module shims (§7.4)', () => {
     await expect(call('@react-native-clipboard/clipboard', 'getString')).resolves.toBe('');
     expect(call('react-native-screens', 'screensEnabled')).toBe(false);
     expect(call('react-native-worklets', 'scheduleOnRN', (a: number) => a + 1, 1)).toBe(2);
+  });
+
+  it('a shared value set after the first render asks for another one', () => {
+    const before = renders;
+    const shared = call('react-native-reanimated', 'useSharedValue', 800) as { value: number };
+    shared.value = 800;
+    expect(renders).toBe(before);
+    shared.value = call('react-native-reanimated', 'withTiming', 0) as number;
+    expect(shared.value).toBe(0);
+    expect(renders).toBe(before + 1);
+  });
+
+  it('gesture-handler 3 hooks are callable', () => {
+    expect(
+      call('react-native-gesture-handler', 'usePanGesture', { activeOffsetY: 10 }),
+    ).toBeDefined();
   });
 });

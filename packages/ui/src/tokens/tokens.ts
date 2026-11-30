@@ -109,6 +109,13 @@ const sharedSemantic = {
   'info-fg': 'cyan-11',
   'info-subtle': 'cyan-3',
   'info-line': 'cyan-6',
+  // What a piece of screen logic is, the same colour in Layers, Hooks, Logic, Forms and Data.
+  'kind-value': 'blue-11',
+  'kind-effect': 'amber-11',
+  'kind-form': 'green-11',
+  'kind-nav': 'cyan-11',
+  'kind-model': 'gray-11',
+  'kind-code': 'gray-10',
 } as const satisfies Record<string, Ref>;
 
 export const semantic: Record<ThemeName, Record<string, Ref>> = {
@@ -167,6 +174,8 @@ export const component: Record<string, string> = {
   'hover-outline': 'color-mix(in oklch, var(--accent) 40%, transparent)',
   'drop-valid': 'color-mix(in oklch, var(--accent) 8%, transparent)',
   'drop-invalid': 'var(--danger)',
+  // Smart guides: magenta, as in Illustrator, so they never read as the selection or an error.
+  'snap-guide': 'oklch(0.62 0.26 340)',
   'duration-fast': '120ms',
   'duration-base': '180ms',
   'ease-out': 'cubic-bezier(0.16, 1, 0.3, 1)',
@@ -224,7 +233,18 @@ export const CONTRAST_PAIRS: { fg: string; bg: string; min: number }[] = [
   { fg: 'on-warning', bg: 'warning', min: 4.5 },
   { fg: 'on-accent', bg: 'danger', min: 4.5 },
   ...['panel', 'raised', 'chrome'].flatMap((bg) =>
-    ['accent-fg', 'success-fg', 'warning-fg', 'danger-fg', 'info-fg'].map((fg) => ({
+    [
+      'accent-fg',
+      'success-fg',
+      'warning-fg',
+      'danger-fg',
+      'info-fg',
+      'kind-value',
+      'kind-effect',
+      'kind-form',
+      'kind-nav',
+      'kind-model',
+    ].map((fg) => ({
       fg,
       bg,
       min: 4.5,

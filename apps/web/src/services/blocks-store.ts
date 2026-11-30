@@ -21,7 +21,12 @@ interface BlocksState {
   own: BlocksPack | undefined;
   load: () => Promise<void>;
   save: (block: Block) => Promise<void>;
+  /** Rewrites the blocks of the workspace's own pack: rename, replace, delete or restore. */
+  setOwn: (blocks: Block[]) => Promise<void>;
 }
+
+/** Only blocks saved from the editor can be changed; the team's packs are read-only here. */
+export const isOwnBlock = (key: string): boolean => key.startsWith(`${OWN_PACK_ID}/`);
 
 export const useBlocks = create<BlocksState>((set, get) => ({
   blocks: NO_BLOCKS,
@@ -37,7 +42,9 @@ export const useBlocks = create<BlocksState>((set, get) => ({
     });
   },
 
-  save: async (block) => {
+  save: (block) => get().setOwn([...(get().own?.blocks ?? []), block]),
+
+  setOwn: async (blocks) => {
     const own: BlocksPack = get().own ?? {
       schemaVersion: 1,
       id: OWN_PACK_ID,
@@ -46,7 +53,7 @@ export const useBlocks = create<BlocksState>((set, get) => ({
       kind: 'blocks',
       blocks: [],
     };
-    const pack: BlocksPack = { ...own, blocks: [...own.blocks, block] };
+    const pack: BlocksPack = { ...own, blocks };
     await localService.writeFile(OWN_PACK_PATH, `${JSON.stringify(pack, null, 2)}\n`);
     await get().load();
   },

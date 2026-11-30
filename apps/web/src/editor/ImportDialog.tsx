@@ -6,7 +6,7 @@ import { Button, Dialog, DialogContent, Field, Input, Segmented, Select } from '
 import { parseRemoteUrl } from '@rnjb/remote-sources';
 import { FolderBrowser } from '../app/FolderBrowser.tsx';
 import { useDialogs } from '../app/dialogs-store.ts';
-import { openText } from '../app/open-document.ts';
+import { importRnjbFile, openText } from '../app/open-document.ts';
 import { useT } from '../app/preferences.ts';
 import { reportError } from '../app/report-error.ts';
 import { suggestSlug } from '../home/CreateJourneyDialog.tsx';
@@ -39,13 +39,13 @@ export function ImportDialog() {
   );
 }
 
-type SourceMode = 'folder' | 'git';
+type SourceMode = 'rnjb' | 'folder' | 'git';
 
 function ImportBody({ onDone }: { onDone: () => void }) {
   const i18n = useT();
   const entries = useService(selectEntries);
   const refreshIndex = useService((state) => state.refreshIndex);
-  const [mode, setMode] = useState<SourceMode>('folder');
+  const [mode, setMode] = useState<SourceMode>('rnjb');
   const [folder, setFolder] = useState('');
   const [url, setUrl] = useState('');
   const [ref, setRef] = useState('');
@@ -141,17 +141,46 @@ function ImportBody({ onDone }: { onDone: () => void }) {
       />
     );
 
+  const sourcePicker = (
+    <Segmented<SourceMode>
+      label={i18n.t('import.source')}
+      value={mode}
+      onValueChange={edit(setMode)}
+      options={[
+        { value: 'rnjb', label: i18n.t('import.sourceRnjb') },
+        { value: 'folder', label: i18n.t('import.sourceFolder') },
+        { value: 'git', label: i18n.t('import.sourceGit') },
+      ]}
+    />
+  );
+
+  if (mode === 'rnjb')
+    return (
+      <div className="flex flex-col gap-4 pt-1">
+        {sourcePicker}
+        <p className="text-sm text-fg-muted">{i18n.t('import.rnjbHint')}</p>
+        <div className="flex justify-end">
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              void importRnjbFile(i18n).then((done) => {
+                setBusy(false);
+                if (done) onDone();
+              });
+            }}
+          >
+            {i18n.t('import.pickRnjb')}
+          </Button>
+        </div>
+      </div>
+    );
+
   return (
     <form onSubmit={submit} className="flex flex-col gap-4 pt-1">
-      <Segmented<SourceMode>
-        label={i18n.t('import.source')}
-        value={mode}
-        onValueChange={edit(setMode)}
-        options={[
-          { value: 'folder', label: i18n.t('import.sourceFolder') },
-          { value: 'git', label: i18n.t('import.sourceGit') },
-        ]}
-      />
+      {sourcePicker}
       {mode === 'folder' ? (
         <div className="flex items-end gap-2">
           <Field label={i18n.t('import.folder')} className="flex-1">

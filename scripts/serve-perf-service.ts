@@ -1,6 +1,6 @@
 /**
  * Starts the local service for the Playwright runs (plan §5.3) against an isolated temporary
- * home and workspace: the `journey-50` fixture plus small journeys (`mini-01`…`mini-27`)
+ * home and workspace: the `journey-50` fixture plus small journeys (`mini-01`…`mini-33`)
  * that the e2e tests edit, delete and restore (one per test; the persistence test uses 01–10).
  * Run from the repo root after `pnpm fixtures`.
  */
@@ -26,7 +26,7 @@ const context: CommandContext = {
 };
 const PACKAGE = '@rnjb-fixture/components';
 const VERSION = '0.0.0-fixture';
-for (let index = 1; index <= 27; index += 1) {
+for (let index = 1; index <= 33; index += 1) {
   const number = String(index).padStart(2, '0');
   const slug = `mini-${number}`;
   let doc = createDocument(
@@ -46,7 +46,11 @@ for (let index = 1; index <= 27; index += 1) {
       doc,
       addScreen({
         name,
-        root: { package: PACKAGE, component: 'Screen', version: VERSION },
+        // Mini 33 starts like a new journey, on a React Native `View`: the layout e2e builds on it.
+        root:
+          index === 33
+            ? { package: 'react-native', component: 'View', version: '*' }
+            : { package: PACKAGE, component: 'Screen', version: VERSION },
         position: { x: position * 480, y: 0 },
         initialStates: ['success'],
       }),
@@ -56,6 +60,12 @@ for (let index = 1; index <= 27; index += 1) {
   await mkdir(path.join(workspace, 'journeys', slug), { recursive: true });
   await writeFile(path.join(workspace, 'journeys', slug, `${slug}.rnjb`), await serializeRnjb(doc));
 }
+
+// The suite builds screens straight on their root; `layout.spec.ts` turns the team rule on.
+await writeFile(
+  path.join(workspace, 'rnjb.team.json'),
+  `${JSON.stringify({ schemaVersion: 1, activePacks: [], libraries: [], rules: { layoutFirst: false } }, null, 2)}\n`,
+);
 
 // A curated pack whose component fits nowhere on a plain screen: drops onto it are invalid.
 await mkdir(path.join(workspace, 'packs/libraries'), { recursive: true });
@@ -122,7 +132,75 @@ await writeFile(
     peerDependencies: { react: '*', 'react-native': '*' },
   }),
 );
-await writeFile(path.join(library, 'src/index.ts'), "export { Chip } from './Chip';\n");
+await writeFile(
+  path.join(library, 'src/index.ts'),
+  "export { Chip } from './Chip';\nexport { Field } from './Field';\nexport { Icon } from './Icon';\nexport { Sheet } from './Sheet';\n",
+);
+// Props that only go together in some combinations: each category has its own names.
+await writeFile(
+  path.join(library, 'src/Icon.tsx'),
+  [
+    "import { Text } from 'react-native';",
+    "type Nav = { category: 'nav'; name: 'Home' | 'Close' };",
+    "type Action = { category: 'action'; name: 'Help' | 'Close' };",
+    "const NAMES = { nav: ['Home', 'Close'], action: ['Help', 'Close'] };",
+    'export function Icon({ category, name }: Nav | Action) {',
+    '  return NAMES[category].includes(name) ? <Text>{`icon-${category}-${name}`}</Text> : null;',
+    '}',
+    '',
+  ].join('\n'),
+);
+// Props that take another component: an element (`leadingIcon`) and a component type (`trailingIcon`).
+await writeFile(
+  path.join(library, 'src/Field.tsx'),
+  [
+    "import type { ComponentType, ReactNode } from 'react';",
+    "import { Text, View } from 'react-native';",
+    'export interface FieldProps {',
+    '  label?: string;',
+    '  hint?: string;',
+    '  leadingIcon?: ReactNode;',
+    '  trailingIcon?: ComponentType;',
+    '}',
+    'export function Field({ label, hint, leadingIcon, trailingIcon: Trailing }: FieldProps) {',
+    '  return (',
+    '    <View testID="field">',
+    '      <View testID="field-leading">{leadingIcon}</View>',
+    "      <Text>{label ?? 'field'}</Text>",
+    '      {hint ? <Text style={{ fontSize: 11 }}>{hint}</Text> : null}',
+    '      <View testID="field-trailing">{Trailing ? <Trailing /> : null}</View>',
+    '    </View>',
+    '  );',
+    '}',
+    '',
+  ].join('\n'),
+);
+// An overlay as libraries write them: a Modal, shown by a flag, with a variant for children.
+await writeFile(
+  path.join(library, 'src/Sheet.tsx'),
+  [
+    "import type { ReactNode } from 'react';",
+    "import { Modal, View } from 'react-native';",
+    'export interface SheetProps {',
+    '  isPresented: boolean;',
+    "  variant: 'text' | 'content';",
+    '  maxHeight: number;',
+    '  children?: ReactNode;',
+    '}',
+    'export function Sheet({ isPresented, maxHeight, children }: SheetProps) {',
+    '  return (',
+    '    <Modal visible={isPresented} transparent>',
+    "      <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' }}>",
+    '        <View testID="sheet-body" style={{ backgroundColor: \'#fff\', padding: 16, maxHeight }}>',
+    '          {children}',
+    '        </View>',
+    '      </View>',
+    '    </Modal>',
+    '  );',
+    '}',
+    '',
+  ].join('\n'),
+);
 await writeFile(
   path.join(library, 'src/Chip.tsx'),
   [

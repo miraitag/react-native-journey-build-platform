@@ -109,8 +109,21 @@ describe('forms', () => {
 
     next = applyCommand(next, renameForm(formId, 'signIn'), ctx).document;
     expect(next.forms[0]?.name).toBe('signIn');
+    const rootId = next.screens[0]?.rootId as string;
+    next = applyCommand(
+      next,
+      (draft) => {
+        const root = draft.screens[0]?.nodes[rootId];
+        if (root?.kind === 'component')
+          root.props.label = { type: 'binding', source: 'form', path: 'email' };
+      },
+      ctx,
+    ).document;
     next = applyCommand(next, removeForm(formId), ctx).document;
     expect(next.forms).toEqual([]);
+    // Its bindings go with it: `form.watch('email')` would read a form that no longer exists.
+    expect(next.screens[0]?.nodes[rootId]).toMatchObject({ props: {} });
+    expect(next.screens[0]?.nodes[rootId]).not.toHaveProperty('props.label');
   });
 });
 

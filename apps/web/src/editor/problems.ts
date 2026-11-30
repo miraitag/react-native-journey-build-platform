@@ -1,6 +1,15 @@
-import type { ErrorCode, ErrorParams, RnjbDocument, SerializedRnjbError } from '@rnjb/core';
+import {
+  escapeRegExp,
+  hookVariables,
+  type ErrorCode,
+  type ErrorParams,
+  type RnjbDocument,
+  type SerializedRnjbError,
+} from '@rnjb/core';
 import type { HooksPack, LibraryPack } from '@rnjb/pack-schema';
 import type { MessageKey, Params } from '@rnjb/i18n';
+import { manifestOfNode } from './manifests.ts';
+import { fitsSome, literalsOf } from './prop-combinations.ts';
 
 export type ProblemSeverity = 'error' | 'warning' | 'info';
 
@@ -52,6 +61,33 @@ export function computeProblems(
     });
   }
 
+  // Props the library only admits together (an icon name of another category): nothing is drawn.
+  for (const screen of document.screens) {
+    for (const node of Object.values(screen.nodes)) {
+      if (node.kind !== 'component') continue;
+      const combinations = context.libraries
+        ? manifestOfNode(context.libraries, node)?.combinations
+        : undefined;
+      if (!combinations || fitsSome(combinations, literalsOf(node))) continue;
+      problems.push({
+        id: `combination-${screen.id}-${node.id}`,
+        severity: 'warning',
+        screenId: screen.id,
+        text: {
+          type: 'message',
+          key: 'editor.problems.invalidCombination',
+          params: {
+            component: node.name ?? node.ref.component,
+            screen: screen.name,
+            props: [...new Set(combinations.flatMap(Object.keys))]
+              .filter((prop) => node.props[prop] !== undefined)
+              .join(', '),
+          },
+        },
+      });
+    }
+  }
+
   const screenIds = new Set(document.screens.map((screen) => screen.id));
 
   if (
@@ -90,9 +126,69 @@ export function computeProblems(
   }
 
   if (context.hooks) problems.push(...hookProblems(document, context.hooks));
+  problems.push(...hookOrderProblems(document));
+  problems.push(...extraFormProblems(document));
   if (context.libraries) problems.push(...formProblems(document, context.libraries));
 
   return problems.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
+}
+
+/**
+ * Hooks run in order: an argument can only read the result of a hook above it. Reading its own
+ * result or a later one (`useState(stateResult)`) exports code that does not compile.
+ */
+export function hookOrderProblems(document: RnjbDocument): Problem[] {
+  const problems: Problem[] = [];
+  for (const screen of document.screens) {
+    const variables = hookVariables(screen);
+    screen.logic.hooks.forEach((usage, index) => {
+      const notYet = screen.logic.hooks
+        .slice(index)
+        .map((hook) => variables.get(hook.id))
+        .filter((name) => name !== undefined);
+      const args = Object.values(usage.bindings).join('\n');
+      // Not after a dot: `route.params.count` is not the result `count`.
+      const read = notYet.find((name) =>
+        new RegExp(`(?<![\\w$.])${escapeRegExp(name)}\\b`).test(args),
+      );
+      if (!read) return;
+      problems.push({
+        id: `hook-order-${usage.id}`,
+        severity: 'error',
+        screenId: screen.id,
+        text: {
+          type: 'message',
+          key: 'editor.problems.hookOrder',
+          params: { hook: usage.hook, screen: screen.name, variable: read },
+        },
+      });
+    });
+  }
+  return problems;
+}
+
+/** The view model creates one `useForm`, for the screen's first form; the others are not wired. */
+export function extraFormProblems(document: RnjbDocument): Problem[] {
+  const seen = new Set<string>();
+  return document.forms.flatMap((form): Problem[] => {
+    if (!seen.has(form.screenId)) {
+      seen.add(form.screenId);
+      return [];
+    }
+    const screen = document.screens.find((candidate) => candidate.id === form.screenId);
+    return [
+      {
+        id: `extra-form-${form.id}`,
+        severity: 'warning',
+        screenId: form.screenId,
+        text: {
+          type: 'message',
+          key: 'editor.problems.extraForm',
+          params: { form: form.name, screen: screen?.name ?? '' },
+        },
+      },
+    ];
+  });
 }
 
 function hookProblems(document: RnjbDocument, hooks: readonly HooksPack[]): Problem[] {
@@ -142,8 +238,7 @@ function formProblems(document: RnjbDocument, libraries: readonly LibraryPack[])
         continue;
       }
       if (node.kind !== 'component') continue;
-      const pack = libraries.find((candidate) => candidate.package === node.ref.package);
-      const manifest = pack?.components.find((component) => component.name === node.ref.component);
+      const manifest = manifestOfNode(libraries, node);
       if (manifest && !manifest.formBinding) {
         problems.push({
           id: `field-binding-${field.id}`,

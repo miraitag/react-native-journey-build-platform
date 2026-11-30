@@ -13,6 +13,7 @@ interface ReactLike {
   useContext(context: unknown): unknown;
   useRef<T>(value: T): { current: T };
   useCallback<T>(callback: T, deps: unknown[]): T;
+  useReducer(reducer: (count: number) => number, initial: number): [number, () => void];
 }
 
 type NativeModules = Record<string, Component>;
@@ -87,6 +88,53 @@ export function createShims(React: ReactLike, RN: NativeModules): Record<string,
   const reanimatedComponents = Object.fromEntries(
     ['View', 'Text', 'ScrollView', 'Image', 'FlatList'].map((name) => [name, RN[name]]),
   );
+  /**
+   * Nothing animates here, but a value set after the first render (a sheet that slides in from an
+   * effect) must reach the screen: setting `.value` renders the component again with the new one.
+   */
+  const useSharedValue = (initial: unknown) => {
+    const [, render] = React.useReducer((count) => count + 1, 0);
+    const ref = React.useRef<{ value: unknown } | undefined>(undefined);
+    if (!ref.current) {
+      let current = initial;
+      const set = (next: unknown) => {
+        if (Object.is(next, current)) return;
+        current = next;
+        render();
+      };
+      ref.current = {
+        get value() {
+          return current;
+        },
+        set value(next: unknown) {
+          set(next);
+        },
+        get: () => current,
+        set,
+      } as { value: unknown };
+    }
+    return ref.current;
+  };
+  // Gesture hooks of gesture-handler 3 (`usePanGesture`…): callable, never fire.
+  const gestureHooks = Object.fromEntries(
+    [
+      'Pan',
+      'Tap',
+      'LongPress',
+      'Pinch',
+      'Rotation',
+      'Fling',
+      'Hover',
+      'Native',
+      'Manual',
+      'Simultaneous',
+      'Exclusive',
+      'Competing',
+    ].flatMap((name) => [
+      [`use${name}Gesture`, chain],
+      [`use${name}Gestures`, chain],
+    ]),
+  );
   const timing = (value: unknown, _config?: unknown, callback?: AnyFn) => {
     callback?.(true);
     return value;
@@ -108,6 +156,7 @@ export function createShims(React: ReactLike, RN: NativeModules): Record<string,
     'react-native-gesture-handler': esm({
       GestureHandlerRootView: viewLike,
       GestureDetector: passthrough,
+      ...gestureHooks,
       Gesture: chain(),
       gestureHandlerRootHOC: identity,
       PanGestureHandler: passthrough,
@@ -128,7 +177,7 @@ export function createShims(React: ReactLike, RN: NativeModules): Record<string,
       {
         ...reanimatedComponents,
         createAnimatedComponent: identity,
-        useSharedValue: (initial: unknown) => React.useRef({ value: initial }).current,
+        useSharedValue,
         useDerivedValue: (compute: () => unknown) => ({ value: compute() }),
         useAnimatedStyle: (compute: () => unknown) => compute(),
         useAnimatedProps: (compute: () => unknown) => compute(),

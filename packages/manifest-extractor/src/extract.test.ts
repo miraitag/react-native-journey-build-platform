@@ -27,6 +27,7 @@ export { Card } from './components/card/Card';
 export { Badge } from './components/badge/Badge';
 export { Legacy } from './components/legacy/Legacy';
 export { formatPrice } from './utils';
+export { useCart, useCartEffect, type UseLike } from './hooks';
 export { THEME } from './theme';
 export type { ButtonProps } from './components/button/Button';
 `,
@@ -56,6 +57,20 @@ export function Button({ variant = 'primary', loading = false, size = 2, count =
     `export interface CardProps { title: string; elevated?: boolean }
 export const Card = memoLike(({ elevated = true }: CardProps) => null);
 declare function memoLike<T>(fn: T): T;
+`,
+  );
+  await put(
+    'src/hooks.ts',
+    `/**
+ * Items in the cart and how to change them.
+ *
+ * @example const cart = useCart('id');
+ */
+export function useCart(id: string): { items: string[] } {
+  return { items: [id] };
+}
+export const useCartEffect = (effect: () => void): void => effect();
+export type UseLike = () => void;
 `,
   );
   await put(
@@ -276,6 +291,100 @@ export declare const RootTagContext: React.Context<number>;
     expect(result.components[0]?.props.map((prop) => prop.name).sort()).toEqual([
       'children',
       'testID',
+    ]);
+  });
+});
+
+describe('props that are a union of shapes', () => {
+  let lib: string;
+  beforeAll(async () => {
+    lib = await mkdtemp(path.join(os.tmpdir(), 'rnjb-extract-union-'));
+    await mkdir(path.join(lib, 'src'), { recursive: true });
+    await writeFile(
+      path.join(lib, 'package.json'),
+      JSON.stringify({ name: '@acme/icons', version: '1.0.0', source: 'src/index.ts' }),
+    );
+    await writeFile(
+      path.join(lib, 'src/index.ts'),
+      "export { Icon } from './Icon';\nexport { Row } from './Row';\n",
+    );
+    // React's own names, declared here: the temporary library has no node_modules.
+    await writeFile(
+      path.join(lib, 'src/Row.tsx'),
+      `interface ReactElement { type: unknown }
+type ReactNode = ReactElement | string | null;
+type ComponentType<P> = (props: P) => ReactElement | null;
+type IconType = ComponentType<{ size: number }>;
+type Slot = ReactNode;
+export function Row(props: {
+  leading?: Slot;
+  trailing?: IconType;
+  renderFooter?: (index: number) => ReactNode;
+  onPress?: () => void;
+  title?: string;
+  children?: ReactNode;
+}) {
+  return null;
+}
+`,
+    );
+    await writeFile(
+      path.join(lib, 'src/Icon.tsx'),
+      `type Nav = { category: 'nav'; name: 'Home' | 'Close'; type?: never };
+type Art = { category: 'art'; name: 'Sun'; type: 'filled' | 'outlined' };
+export function Icon(props: (Nav | Art) & { size?: number }) {
+  return <>{props.name}</>;
+}
+`,
+    );
+  });
+  afterAll(async () => {
+    await rm(lib, { recursive: true, force: true });
+  });
+
+  it('records which values go together, so an icon name is offered with its category', async () => {
+    const { components } = await extractManifest(lib, { expectedPackage: '@acme/icons' });
+    const icon = components[0];
+    expect(componentManifestSchema.safeParse(icon).success).toBe(true);
+    expect(icon?.combinations).toEqual([
+      { category: ['nav'], name: ['Home', 'Close'], type: [] },
+      { category: ['art'], name: ['Sun'], type: ['filled', 'outlined'] },
+    ]);
+  });
+
+  it('finds the props that take a component, through aliases and render functions', async () => {
+    const { components } = await extractManifest(lib, { expectedPackage: '@acme/icons' });
+    const row = components.find((component) => component.name === 'Row');
+    expect(Object.fromEntries(row?.props.map((prop) => [prop.name, prop.slot]) ?? [])).toEqual({
+      children: undefined,
+      leading: 'element',
+      onPress: undefined,
+      renderFooter: 'component',
+      title: undefined,
+      trailing: 'component',
+    });
+  });
+
+  it('extracts exported hooks with signature, JSDoc and effect flag', async () => {
+    const { hooks } = await extractManifest(root);
+    expect(hooks).toEqual([
+      {
+        name: 'useCart',
+        importPath: '@acme/ui',
+        library: '@acme/ui',
+        signature: 'useCart(id: string): { items: string[]; }',
+        isEffect: false,
+        allowedLayers: ['presentation'],
+        description: 'Items in the cart and how to change them.',
+      },
+      {
+        name: 'useCartEffect',
+        importPath: '@acme/ui',
+        library: '@acme/ui',
+        signature: 'useCartEffect(effect: () => void): void',
+        isEffect: true,
+        allowedLayers: ['presentation'],
+      },
     ]);
   });
 });

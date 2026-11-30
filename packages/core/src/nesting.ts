@@ -1,4 +1,5 @@
-import type { PropValue, Screen } from './entities.ts';
+import type { NodeSlot, PropValue, Screen } from './entities.ts';
+import { parentsOf, usedSlots } from './tree.ts';
 
 /** What the nesting rules need from a manifest; structural so core does not depend on packs. */
 export interface NestingInfo {
@@ -8,6 +9,8 @@ export interface NestingInfo {
     allowedChildren?: readonly string[];
     allowedParents?: readonly string[];
   };
+  /** Props that take a component (`icon`, `leadingIcon`): a node can fill one without being a child. */
+  slots?: readonly NodeSlot[];
 }
 
 export type NestingVerdict =
@@ -38,11 +41,35 @@ export function checkNesting(
 export interface InsertionTarget {
   parentId: string;
   index: number;
+  /** Set when the node fills a prop of the parent instead of joining its children. */
+  slot?: NodeSlot;
+}
+
+/**
+ * How `child` fits in the node `parentId`: among its children when the nesting rules allow it,
+ * otherwise in its first free slot. `undefined` when it fits in neither. `movingId` is the child
+ * itself when it is already there, so its own slot counts as free.
+ */
+export function placeIn(
+  screen: Screen,
+  parentId: string,
+  parent: NestingInfo | undefined,
+  child: NestingInfo | undefined,
+  movingId?: string,
+): { slot?: NodeSlot } | undefined {
+  const verdict = checkNesting(parent, child);
+  if (verdict.ok) return {};
+  if (verdict.reason !== 'noChildren') return undefined;
+  const allowed = child?.nesting?.allowedParents;
+  if (parent && allowed && !allowed.includes(parent.name)) return undefined;
+  const taken = usedSlots(screen, parentId, movingId);
+  const slot = parent?.slots?.find((candidate) => !taken.has(candidate.prop));
+  return slot && { slot };
 }
 
 /**
  * Where a new `child` lands when the user points at `targetNodeId`: inside it when it accepts the
- * child, otherwise right after it in the closest ancestor that does. `undefined` when nothing in
+ * child (as a child, or in a free slot such as `icon`), otherwise right after it in the closest ancestor that does. `undefined` when nothing in
  * the chain accepts it (the screen root included).
  */
 export function resolveInsertion(
@@ -51,24 +78,24 @@ export function resolveInsertion(
   child: NestingInfo | undefined,
   infoOf: (nodeId: string) => NestingInfo | undefined,
 ): InsertionTarget | undefined {
-  const parentOf = new Map<string, string>();
-  for (const node of Object.values(screen.nodes)) {
-    for (const childId of node.children) parentOf.set(childId, node.id);
-  }
-  const accepts = (nodeId: string): boolean => {
+  const parentOf = parentsOf(screen);
+  const accepts = (nodeId: string) => {
     const node = screen.nodes[nodeId];
     // Code blocks are leaves.
-    return node?.kind === 'component' && checkNesting(infoOf(nodeId), child).ok;
+    return node?.kind === 'component' ? placeIn(screen, nodeId, infoOf(nodeId), child) : undefined;
   };
 
   let current = targetNodeId && screen.nodes[targetNodeId] ? targetNodeId : screen.rootId;
-  if (accepts(current)) return { parentId: current, index: screen.nodes[current]!.children.length };
+  const inside = accepts(current);
+  if (inside)
+    return { parentId: current, index: screen.nodes[current]!.children.length, ...inside };
   for (;;) {
     const parentId = parentOf.get(current);
     if (!parentId) return undefined;
-    if (accepts(parentId)) {
+    const place = accepts(parentId);
+    if (place) {
       const index = screen.nodes[parentId]!.children.indexOf(current);
-      return { parentId, index: index + 1 };
+      return { parentId, index: index + 1, ...place };
     }
     current = parentId;
   }
@@ -82,10 +109,14 @@ interface PropShape {
   options?: readonly (string | number | boolean)[] | undefined;
 }
 
+/** Boolean props that show an overlay: `visible`, `isVisible`, `isPresented`, `open`, `isOpen`, `shown`. */
+const SHOWN_PROP = /^(is)?(visible|presented|open|opened|shown)$/i;
+
 /** A neutral literal for `prop` by its kind; `undefined` for kinds a literal cannot express. */
 export function defaultPropValue(prop: PropShape, componentName: string): PropValue | undefined {
   if (prop.default !== undefined) return { type: 'literal', value: prop.default };
-  if (prop.kind === 'boolean') return { type: 'literal', value: false };
+  // A sheet or a dialog dropped on the screen starts shown; hidden, there is nothing to see or select.
+  if (prop.kind === 'boolean') return { type: 'literal', value: SHOWN_PROP.test(prop.name) };
   if (prop.kind === 'number') return { type: 'literal', value: 0 };
   if (prop.kind === 'string') return { type: 'literal', value: componentName };
   if (prop.kind === 'enum' && prop.options?.[0] !== undefined) {
@@ -102,11 +133,23 @@ export function defaultPropsOf(component: {
   name: string;
   props: readonly PropShape[];
   editableTextProps?: readonly string[] | undefined;
+  /** Values that go together (see the pack schema); the first shape gives the starting ones. */
+  combinations?: readonly Record<string, readonly (string | number | boolean)[]>[] | undefined;
 }): Record<string, PropValue> {
   const result: Record<string, PropValue> = {};
+  const takesChildren = component.props.some((prop) => prop.name === 'children');
   for (const prop of component.props) {
     if (prop.optional || prop.default !== undefined || prop.name === 'children') continue;
-    const value = defaultPropValue(prop, component.name);
+    // A limit of 0 (`maxHeight`, `maxLength`) collapses the component: it stays unset, to be chosen.
+    if (prop.kind === 'number' && /^max/i.test(prop.name)) continue;
+    // A container shows its children in the variant made for them, when it names one.
+    const together = component.combinations?.[0]?.[prop.name]?.[0];
+    const value: PropValue | undefined =
+      prop.kind === 'enum' && takesChildren && prop.options?.includes('content')
+        ? { type: 'literal', value: 'content' }
+        : together !== undefined
+          ? { type: 'literal', value: together }
+          : defaultPropValue(prop, component.name);
     if (value) result[prop.name] = value;
   }
   const text = component.editableTextProps?.find((name) =>

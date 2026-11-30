@@ -28,6 +28,9 @@ interface PreferencesState {
   /** The flow layer on the canvas: navigations drawn prominently, with their triggers. */
   showFlow: boolean;
   setShowFlow: (on: boolean) => void;
+  /** The layout grid on the live screen: every container outlined, with a tag to grab it by. */
+  layoutGrid: boolean;
+  setLayoutGrid: (on: boolean) => void;
   setTheme: (theme: ThemePreference) => void;
   setLocale: (locale: Locale) => void;
   setAutosave: (kind: 'draft' | 'file', enabled: boolean) => void;
@@ -47,6 +50,11 @@ export const usePreferences = create<PreferencesState>((set, get) => ({
   setShowFlow: (on) => {
     localStorage.setItem('rnjb.showFlow', String(on));
     set({ showFlow: on });
+  },
+  layoutGrid: storedFlag('rnjb.layoutGrid'),
+  setLayoutGrid: (on) => {
+    localStorage.setItem('rnjb.layoutGrid', String(on));
+    set({ layoutGrid: on });
   },
   setTheme: (theme) => {
     localStorage.setItem('rnjb.theme', theme);

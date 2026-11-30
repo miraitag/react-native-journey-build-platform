@@ -4,19 +4,26 @@ import {
   insertFragment,
   insertNode,
   moveNode,
+  parentsOf,
+  placeIn,
   planMove,
   resolveInsertion,
+  updateLayout,
   wrapNodes,
   type Command,
   type ComponentRef,
   type DocumentNode,
   type DropPosition,
   type InsertionTarget,
+  type Layout,
   type NestingInfo,
   type NodeFragment,
   type Screen,
+  isLayoutContainer,
 } from '@rnjb/core';
+import { useService } from '../services/service-store.ts';
 import type { LibraryPack } from '@rnjb/pack-schema';
+import { manifestOf, packVersion, slotsOf } from './manifests.ts';
 
 /** What is being dragged out of the catalog or the Blocks panel. */
 export interface DraggedComponent {
@@ -24,14 +31,12 @@ export interface DraggedComponent {
   component: string;
   /** Set for a block: its nodes are copied with fresh ids; `package`/`component` are its root's. */
   block?: NodeFragment;
+  /** Name of the new node in Layers and on the grid (`Fila`), when the component alone says little. */
+  name?: string;
+  /** A layout container from the catalog starts with this layout (a row, `flex: 1`). */
+  layout?: Layout;
   /** A variant picked in the catalog (§11.3): the node starts with this prop set. */
   variant?: { prop: string; value: string | number | boolean };
-}
-
-function manifestOf(packs: readonly LibraryPack[], pkg: string, component: string) {
-  const pack = packs.find((candidate) => candidate.package === pkg);
-  const manifest = pack?.components.find((candidate) => candidate.name === component);
-  return pack && manifest ? { pack, manifest } : undefined;
 }
 
 /** Nesting rules of a component as its manifest declares them; `undefined` without a manifest. */
@@ -41,12 +46,13 @@ function nestingOf(
   component: string,
 ): NestingInfo | undefined {
   const manifest = manifestOf(packs, pkg, component)?.manifest;
-  return (
-    manifest && {
-      name: manifest.name,
-      ...(manifest.nesting ? { nesting: manifest.nesting } : {}),
-    }
-  );
+  if (!manifest) return undefined;
+  const slots = slotsOf(manifest);
+  return {
+    name: manifest.name,
+    ...(manifest.nesting ? { nesting: manifest.nesting } : {}),
+    ...(slots.length > 0 ? { slots } : {}),
+  };
 }
 
 /**
@@ -61,18 +67,59 @@ function nodeInfo(
   return nestingOf(packs, node.ref.package, node.ref.component) ?? { name: node.ref.component };
 }
 
-/** Where `item` would land when the user points at `targetNodeId`; `undefined` if nowhere. */
+/**
+ * The team rule "layout first": straight on the screen go only the containers a layout is made
+ * of; everything else goes inside one, so the screen is diagrammed before it is filled.
+ */
+function allowedAt(
+  screen: Screen,
+  target: InsertionTarget | undefined,
+  ref: { package: string; component: string } | undefined,
+): InsertionTarget | undefined {
+  const blocked =
+    target?.parentId === screen.rootId &&
+    useService.getState().layoutFirst &&
+    !(ref && isLayoutContainer(ref));
+  return blocked ? undefined : target;
+}
+
+/**
+ * Where `item` would land when the user points at `targetNodeId`; `undefined` if nowhere. With a
+ * `position` (a drop on the screen, by where the pointer is over the target) it goes exactly
+ * there: before or after the target among its siblings, or inside it.
+ */
 export function planInsertion(
   screen: Screen,
   packs: readonly LibraryPack[],
   item: DraggedComponent,
   targetNodeId: string | undefined,
+  position?: DropPosition,
 ): InsertionTarget | undefined {
-  return resolveInsertion(
+  if (position && targetNodeId && !item.block) {
+    const parentId = position === 'inside' ? targetNodeId : parentsOf(screen).get(targetNodeId);
+    const parent = parentId === undefined ? undefined : screen.nodes[parentId];
+    if (parentId === undefined || parent?.kind !== 'component') return undefined;
+    const place = placeIn(
+      screen,
+      parentId,
+      nodeInfo(packs, parent),
+      nestingOf(packs, item.package, item.component),
+    );
+    const index =
+      position === 'inside'
+        ? parent.children.length
+        : parent.children.indexOf(targetNodeId) + (position === 'after' ? 1 : 0);
+    return place && allowedAt(screen, { parentId, index, ...place }, item);
+  }
+  return allowedAt(
     screen,
-    targetNodeId,
-    nestingOf(packs, item.package, item.component),
-    (nodeId) => nodeInfo(packs, screen.nodes[nodeId]),
+    resolveInsertion(
+      screen,
+      targetNodeId,
+      nestingOf(packs, item.package, item.component),
+      (nodeId) => nodeInfo(packs, screen.nodes[nodeId]),
+    ),
+    item,
   );
 }
 
@@ -83,27 +130,32 @@ export function insertComponentCommand(
   item: DraggedComponent,
   targetNodeId: string | undefined,
   onCreated?: (nodeId: string) => void,
+  position?: DropPosition,
 ): Command | undefined {
   if (item.block) {
     return pasteCommand(screen, packs, item.block, targetNodeId, (ids) => {
       if (ids[0]) onCreated?.(ids[0]);
     });
   }
-  const target = planInsertion(screen, packs, item, targetNodeId);
+  const target = planInsertion(screen, packs, item, targetNodeId, position);
   if (!target) return undefined;
   const found = manifestOf(packs, item.package, item.component);
-  return insertNode(
+  const insert = insertNode(
     {
       screenId: screen.id,
       parentId: target.parentId,
       index: target.index,
+      ...(target.slot ? { slot: target.slot } : {}),
       node: {
         id: 'new',
         kind: 'component',
+        ...(item.name ? { name: item.name } : {}),
         ref: {
           package: item.package,
           component: item.component,
-          version: found?.pack.packageVersion ?? '0.0.0',
+          version:
+            found?.pack.packageVersion ??
+            packVersion(packs, item.package, isLayoutContainer(item) ? '*' : '0.0.0'),
         },
         props: {
           ...(found ? defaultPropsOf(found.manifest) : {}),
@@ -112,12 +164,24 @@ export function insertComponentCommand(
             : {}),
         },
         children: [],
-        layout: {},
+        layout: item.layout ?? {},
         spacing: {},
       },
     },
     onCreated,
   );
+  // A container that fills (`flex`) needs a root that fills too, as the exported screen does.
+  const root = screen.nodes[screen.rootId];
+  const stretchRoot =
+    target.parentId === screen.rootId &&
+    item.layout?.flex !== undefined &&
+    root?.kind === 'component' &&
+    root.layout.flex === undefined;
+  if (!stretchRoot) return insert;
+  return (draft, context) => {
+    updateLayout(screen.id, screen.rootId, { flex: 1 })(draft, context);
+    insert(draft, context);
+  };
 }
 
 /** Where `nodeId` would land if dropped `position` of `targetId` in the Layers tree. */
@@ -128,7 +192,12 @@ export function planNodeMove(
   targetId: string,
   position: DropPosition,
 ): InsertionTarget | undefined {
-  return planMove(screen, nodeId, targetId, position, (id) => nodeInfo(packs, screen.nodes[id]));
+  const node = screen.nodes[nodeId];
+  return allowedAt(
+    screen,
+    planMove(screen, nodeId, targetId, position, (id) => nodeInfo(packs, screen.nodes[id])),
+    node?.kind === 'component' ? node.ref : undefined,
+  );
 }
 
 /** Command that moves `nodeId` as `planNodeMove` says; `undefined` when it cannot go there. */
@@ -140,7 +209,7 @@ export function moveNodeCommand(
   position: DropPosition,
 ): Command | undefined {
   const target = planNodeMove(screen, packs, nodeId, targetId, position);
-  return target && moveNode(screen.id, nodeId, target.parentId, target.index);
+  return target && moveNode(screen.id, nodeId, target.parentId, target.index, target.slot);
 }
 
 /** Where a pasted fragment lands when the user points at `targetNodeId`; every root must fit there. */
@@ -155,10 +224,21 @@ export function pasteCommand(
   const target = resolveInsertion(screen, targetNodeId, infos[0], (id) =>
     nodeInfo(packs, screen.nodes[id]),
   );
-  if (!target) return undefined;
-  const parent = nodeInfo(packs, screen.nodes[target.parentId]);
-  if (!infos.every((info) => checkNesting(parent, info).ok)) return undefined;
-  return insertFragment(screen.id, target.parentId, target.index, fragment, onCreated);
+  const refOf = (id: string) => {
+    const root = fragment.nodes[id];
+    return root?.kind === 'component' ? root.ref : undefined;
+  };
+  if (!target || !fragment.rootIds.every((id) => allowedAt(screen, target, refOf(id)))) {
+    return undefined;
+  }
+  // A slot holds one component; among children, every root must be allowed.
+  if (target.slot) {
+    if (infos.length !== 1) return undefined;
+  } else {
+    const parent = nodeInfo(packs, screen.nodes[target.parentId]);
+    if (!infos.every((info) => checkNesting(parent, info).ok)) return undefined;
+  }
+  return insertFragment(screen.id, target.parentId, target.index, fragment, onCreated, target.slot);
 }
 
 /**
@@ -171,16 +251,13 @@ export function wrapCommand(
   rootIds: readonly string[],
   onCreated?: (nodeId: string) => void,
 ): Command | undefined {
-  const pack = packs.find((candidate) => candidate.package === 'react-native');
   const container: ComponentRef = {
     package: 'react-native',
     component: 'View',
-    version: pack?.packageVersion ?? '*',
+    version: packVersion(packs, 'react-native'),
   };
   const info = nestingOf(packs, container.package, container.component) ?? { name: 'View' };
-  const parentId = Object.values(screen.nodes).find((node) =>
-    node.children.includes(rootIds[0] ?? ''),
-  )?.id;
+  const parentId = parentsOf(screen).get(rootIds[0] ?? '');
   const parent = parentId ? nodeInfo(packs, screen.nodes[parentId]) : undefined;
   const fits =
     checkNesting(parent, info).ok &&

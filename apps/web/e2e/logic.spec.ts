@@ -17,9 +17,11 @@ test('hooks are added to a screen and an effect body is edited in Monaco', async
   await logic.getByRole('button', { name: 'Añadir hook' }).click();
   const effect = logic.getByRole('group', { name: 'useEffect' });
   await expect(effect).toBeVisible();
+  // The graph appears once a hook depends on another.
+  await effect.getByRole('switch', { name: 'useEffect depende de useQuery' }).click();
   await expect(logic.getByRole('img', { name: /Grafo de dependencias/ })).toBeVisible();
 
-  await effect.getByRole('button', { name: 'Añadir cuerpo' }).click();
+  await effect.getByRole('button', { name: 'Escribir el código' }).click();
   const editor = effect.locator('.monaco-editor').first();
   await expect(editor).toBeVisible({ timeout: 30_000 });
   await editor.click();

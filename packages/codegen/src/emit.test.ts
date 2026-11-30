@@ -2,8 +2,10 @@ import {
   applyBasicJourney,
   createDocument,
   type CommandContext,
+  type PropValue,
   type RnjbDocument,
 } from '@rnjb/core';
+import type { LibraryPack } from '@rnjb/pack-schema';
 import { defaultProfile } from '@rnjb/profiles';
 import { describe, expect, it } from 'vitest';
 import { emitProject } from './emit.ts';
@@ -171,6 +173,141 @@ describe('emitProject', () => {
     expect(files['src/private/domain/gateway/pagos.gateway.ts']).toContain(
       'Promise<Result<UserDomainModel, ServiceError>>',
     );
+  });
+});
+
+describe('screen wiring', () => {
+  it('reads hook results, binds form controls and shows expression text', () => {
+    const screen = doc.screens[0];
+    const root = screen?.nodes[screen.rootId];
+    if (!screen || root?.kind !== 'component') throw new Error('expected a component root');
+    const leaf = (id: string, component: string, props: Record<string, PropValue>) => ({
+      id,
+      kind: 'component' as const,
+      ref: { package: 'react-native', component, version: '*' },
+      props,
+      children: [],
+      layout: {},
+      spacing: {},
+    });
+    const wired: RnjbDocument = {
+      ...doc,
+      forms: [
+        {
+          id: 'f',
+          screenId: screen.id,
+          name: 'Login',
+          dynamic: false,
+          fields: [
+            { id: 'e', name: 'email', type: 'email', required: true, messages: {}, nodeId: 'in' },
+            {
+              id: 't',
+              name: 'terms',
+              type: 'boolean',
+              required: false,
+              messages: {},
+              nodeId: 'ok',
+            },
+          ],
+        },
+      ],
+      screens: [
+        {
+          ...screen,
+          nodes: {
+            ...screen.nodes,
+            [screen.rootId]: { ...root, children: ['w', 'in', 'ok', 'echo'] },
+            w: leaf('w', 'Text', {
+              children: { type: 'expression', code: 'windowdimensionsResult.width' },
+            }),
+            in: leaf('in', 'TextInput', { placeholder: { type: 'literal', value: 'Email' } }),
+            ok: leaf('ok', 'Switch', {}),
+            echo: leaf('echo', 'Text', {
+              children: { type: 'binding', source: 'form', path: 'email' },
+            }),
+          },
+          logic: {
+            blocks: [],
+            hooks: [
+              {
+                id: 'h',
+                hook: 'useWindowDimensions',
+                library: 'react-native',
+                version: '*',
+                bindings: {},
+                dependencies: [],
+              },
+              {
+                id: 'count',
+                hook: 'useState',
+                name: 'count',
+                library: 'react',
+                version: '*',
+                bindings: { initial: '0' },
+                dependencies: [],
+              },
+              {
+                id: 'fx',
+                hook: 'useEffect',
+                library: 'react',
+                version: '*',
+                bindings: {},
+                dependencies: ['h'],
+              },
+            ],
+          },
+        },
+        ...doc.screens.slice(1),
+      ],
+    };
+    const { files } = emitProject(wired, defaultProfile);
+    const screenFile =
+      Object.entries(files).find(([path]) => path.endsWith('inicio.screen.tsx'))?.[1] ?? '';
+    expect(screenFile).toContain(
+      'const { form, windowdimensionsResult } = useInicioScreenViewModel();',
+    );
+    expect(screenFile).toContain('<Text>{windowdimensionsResult.width}</Text>');
+    expect(screenFile).toContain("import { Controller } from 'react-hook-form';");
+    expect(screenFile).toContain("name='email'");
+    expect(screenFile).toContain(
+      '<TextInput onBlur={field.onBlur} onChangeText={field.onChange} placeholder="Email" value={field.value} />',
+    );
+    expect(screenFile).toContain('<Switch onValueChange={field.onChange} value={field.value} />');
+    expect(screenFile).toContain("children={form.watch('email')}");
+    const viewModel =
+      Object.entries(files).find(([path]) => path.endsWith('inicio.view-model.ts'))?.[1] ?? '';
+    // An effect with no code yet is still an effect, never a value.
+    expect(viewModel).toContain('useEffect(() => {}, [windowdimensionsResult]);');
+    expect(viewModel).not.toContain('effectResult');
+    // A state hook reads as it is written by hand, and both halves reach the screen.
+    expect(viewModel).toContain('const [count, setCount] = useState(0);');
+    expect(viewModel).toMatch(/return \{[^}]*\bcount, [^}]*setCount\b/);
+
+    // A pack's `formBinding` names the props a control takes its field through.
+    const libraries = [
+      {
+        package: 'react-native',
+        components: [
+          {
+            name: 'TextInput',
+            formBinding: { value: 'text', onChange: 'onTextChange', error: 'errorText' },
+          },
+        ],
+      },
+    ] as unknown as LibraryPack[];
+    const custom =
+      Object.entries(emitProject(wired, defaultProfile, { libraries }).files).find(([path]) =>
+        path.endsWith('inicio.screen.tsx'),
+      )?.[1] ?? '';
+    expect(custom).toContain('render={({ field, fieldState }) => (');
+    expect(custom).toContain(
+      '<TextInput errorText={fieldState.error?.message} onTextChange={field.onChange} placeholder="Email" text={field.value} />',
+    );
+
+    // Without the form, a prop still bound to one of its fields cannot be exported.
+    expect(emitProject({ ...wired, forms: [] }, defaultProfile).missing).toEqual([
+      { kind: 'form', screen: 'Inicio', name: 'form.watch' },
+    ]);
   });
 });
 

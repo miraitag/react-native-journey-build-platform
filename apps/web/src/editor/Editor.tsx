@@ -35,6 +35,8 @@ import {
   planNodeMove,
   type DraggedComponent,
 } from './insert-component.ts';
+import { hasLayout, layoutPresetCommand, type LayoutPreset } from './layout.ts';
+import { sizeCommand, sizeValueOf } from './node-size.ts';
 import { nextSelection } from './selection.ts';
 
 const useMediaQuery = (query: string): boolean => {
@@ -103,6 +105,7 @@ function LoadedEditor({ tab, document }: { tab: DocumentTab; document: RnjbDocum
   const updateView = useTabs((state) => state.updateView);
   const settings = useService((state) => state.settings);
   const packs = useLibraries((state) => state.packs);
+  const layoutFirst = useService((state) => state.layoutFirst);
   const hookPacks = useHookPacks((state) => state.packs);
   const loadHookPacks = useHookPacks((state) => state.load);
   const online = useService((state) => state.status === 'online');
@@ -153,17 +156,61 @@ function LoadedEditor({ tab, document }: { tab: DocumentTab; document: RnjbDocum
 
   const onInsertComponent =
     editable && screen
-      ? (item: DraggedComponent, targetNodeId?: string) => {
-          const command = insertComponentCommand(screen, packs, item, targetNodeId, (nodeId) =>
-            onSelect(screen.id, nodeId),
+      ? (item: DraggedComponent, targetNodeId?: string, position?: DropPosition) => {
+          const command = insertComponentCommand(
+            screen,
+            packs,
+            item,
+            targetNodeId,
+            (nodeId) => onSelect(screen.id, nodeId),
+            position,
           );
           if (command) run(command);
-          else toast.error(i18n.t('editor.catalog.cannotNest'));
+          else
+            toast.error(
+              i18n.t(
+                layoutFirst && !hasLayout(screen)
+                  ? 'editor.layout.first'
+                  : 'editor.catalog.cannotNest',
+              ),
+            );
+        }
+      : undefined;
+  const onApplyLayout =
+    editable && screen
+      ? (preset: LayoutPreset) =>
+          run(
+            layoutPresetCommand(
+              screen,
+              packs,
+              preset,
+              {
+                header: i18n.t('editor.layout.header'),
+                content: i18n.t('editor.layout.content'),
+                footer: i18n.t('editor.layout.footer'),
+              },
+              (nodeId) => onSelect(screen.id, nodeId),
+            ),
+          )
+      : undefined;
+  /** A size dragged on the canvas goes where the component keeps its size (see `node-size.ts`). */
+  const onResizeNode =
+    editable && screen
+      ? (nodeId: string, size: { width?: number | string; height?: number | string }) => {
+          const node = screen.nodes[nodeId];
+          if (node?.kind !== 'component') return;
+          const sizes = Object.fromEntries(
+            Object.entries(size).flatMap(([axis, value]) =>
+              value === undefined ? [] : [[axis, sizeValueOf(value)]],
+            ),
+          );
+          const command = sizeCommand(screen, packs, node, sizes);
+          if (command) run(command);
         }
       : undefined;
   const canInsertComponent = screen
-    ? (item: DraggedComponent, targetNodeId?: string) =>
-        planInsertion(screen, packs, item, targetNodeId) !== undefined
+    ? (item: DraggedComponent, targetNodeId?: string, position?: DropPosition) =>
+        planInsertion(screen, packs, item, targetNodeId, position) !== undefined
     : undefined;
   const onEditText =
     editable && screen
@@ -311,6 +358,10 @@ function LoadedEditor({ tab, document }: { tab: DocumentTab; document: RnjbDocum
                 stateId={view.stateId}
                 onInsertComponent={onInsertComponent}
                 canInsertComponent={canInsertComponent}
+                onMoveNode={onMoveNode}
+                canMoveNode={canMoveNode}
+                onApplyLayout={onApplyLayout}
+                onResizeNode={onResizeNode}
                 onEditText={onEditText}
                 onSetSpacing={onSetSpacing}
               />

@@ -48,3 +48,31 @@ export function CommitInput({
     />
   );
 }
+
+/** Inline rename: focused and selected at once; Enter or blur commits, Escape gives `undefined`. */
+export function RenameInput({
+  initial,
+  label,
+  onDone,
+}: {
+  initial: string;
+  label: string;
+  onDone: (value: string | undefined) => void;
+}) {
+  const [value, setValue] = useState(initial);
+  return (
+    <Input
+      size="sm"
+      autoFocus
+      aria-label={label}
+      value={value}
+      onChange={(event) => setValue(event.target.value)}
+      onFocus={(event) => event.target.select()}
+      onBlur={() => onDone(value.trim() || undefined)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') onDone(value.trim() || undefined);
+        if (event.key === 'Escape') onDone(undefined);
+      }}
+    />
+  );
+}

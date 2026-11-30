@@ -1,9 +1,13 @@
-import { useState, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import {
+  Anchor,
   Blocks,
+  GripVertical,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Copy,
+  FileCode2,
   CornerDownRight,
   Database,
   Flag,
@@ -25,12 +29,18 @@ import {
   addScreen,
   duplicateScreen,
   flowTree,
+  moveHookTo,
+  removeHook,
+  updateHook,
+  hookVariables,
+  isEffectUsage,
   nestScreen,
   reorderScreen,
   type FlowRow,
   renameScreen,
   setInitialScreen,
   type Command,
+  type DocumentNode,
   type DropPosition,
   type RnjbDocument,
   type Screen,
@@ -41,7 +51,6 @@ import {
   Button,
   EmptyState,
   IconButton,
-  Input,
   Menu,
   MenuContent,
   MenuItem,
@@ -68,9 +77,18 @@ import { flattenTree } from './Board.tsx';
 import { FRAME_HEIGHT, FRAME_WIDTH } from './board-geometry.ts';
 import { defaultProfile } from '@rnjb/profiles';
 import { BlocksPanel } from './BlocksPanel.tsx';
+import { RenameInput } from './CommitInput.tsx';
+import { textPropOf } from './text-edit.ts';
+import { useService } from '../services/service-store.ts';
+import { hasLayout } from './layout.ts';
 import { CatalogPanel } from './CatalogPanel.tsx';
 import { DataPanel, FormsPanel } from './DataForms.tsx';
 import { LogicPanel } from './LogicPanel.tsx';
+import { layerLinks, type LayerLink } from './layer-links.ts';
+import { useCodePreview, useHookFocus } from '../services/hooks-store.ts';
+import { KindMark, type Kind } from './kinds.tsx';
+import { HooksPanel } from './HooksPanel.tsx';
+import { CodePreviewDialog } from './CodePreview.tsx';
 import type { DraggedComponent } from './insert-component.ts';
 const PANELS: { id: string; key: MessageKey; icon: ReactNode }[] = [
   { id: 'catalog', key: 'editor.panels.catalog', icon: <Package size={15} /> },
@@ -79,6 +97,7 @@ const PANELS: { id: string; key: MessageKey; icon: ReactNode }[] = [
   { id: 'screens', key: 'editor.panels.screens', icon: <LayoutGrid size={15} /> },
   { id: 'forms', key: 'editor.panels.forms', icon: <ListChecks size={15} /> },
   { id: 'logic', key: 'editor.panels.logic', icon: <Workflow size={15} /> },
+  { id: 'hooks', key: 'editor.panels.hooks', icon: <Anchor size={15} /> },
   { id: 'data', key: 'editor.panels.data', icon: <Database size={15} /> },
   { id: 'trash', key: 'editor.panels.trash', icon: <Trash2 size={15} /> },
 ];
@@ -119,95 +138,127 @@ export function LeftPanel({
   trashHours,
 }: LeftPanelProps) {
   const i18n = useT();
+  const layoutFirst = useService((state) => state.layoutFirst);
   const current = PANELS.find((candidate) => candidate.id === panel) ?? PANELS[3];
   return (
-    <Tabs value={panel} onValueChange={onPanelChange} className="flex h-full min-h-0 flex-col">
-      <TabsList
-        label={i18n.t('editor.panels.left')}
-        className="h-9 shrink-0 border-b border-line-subtle px-1"
-      >
-        {PANELS.map(({ id, key, icon }) => (
-          <WithTooltip key={id} label={i18n.t(key)}>
-            <span className="flex min-w-0 flex-1" data-tour={`panel-${id}`}>
-              <TabsTrigger value={id} className="w-full justify-center px-0">
-                <span aria-hidden>{icon}</span>
-                <span className="sr-only">{i18n.t(key)}</span>
-              </TabsTrigger>
-            </span>
-          </WithTooltip>
-        ))}
-      </TabsList>
-      <h2 className="shrink-0 px-3 pt-3 pb-1 text-2xs font-semibold tracking-wide text-fg-subtle uppercase">
-        {i18n.t(current?.key ?? 'editor.panels.screens')}
-      </h2>
-      <div className="min-h-0 flex-1 overflow-auto">
-        <TabsContent value="catalog">
-          <CatalogPanel
-            libraries={document.libraries}
-            onAdd={
-              onInsertComponent && screen
-                ? (item) => onInsertComponent(item, selectedNodeId)
-                : undefined
-            }
-          />
-        </TabsContent>
-        <TabsContent value="blocks">
-          <BlocksPanel
-            document={document}
-            screen={screen}
-            selection={selectedNodeId ? [selectedNodeId, ...(extraNodeIds ?? [])] : []}
-            onAdd={
-              onInsertComponent && screen
-                ? (item) => onInsertComponent(item, selectedNodeId)
-                : undefined
-            }
-          />
-        </TabsContent>
-        <TabsContent value="layers">
-          {screen ? (
-            <LayerTree
-              screen={screen}
-              selectedNodeId={selectedNodeId}
-              extraNodeIds={extraNodeIds}
-              onSelect={onSelect}
-              onMoveNode={onMoveNode}
-              canMoveNode={canMoveNode}
+    <>
+      <CodePreviewDialog document={document} screen={screen} />
+      <Tabs value={panel} onValueChange={onPanelChange} className="flex h-full min-h-0 flex-col">
+        <TabsList
+          label={i18n.t('editor.panels.left')}
+          className="h-9 shrink-0 border-b border-line-subtle px-1"
+        >
+          {PANELS.map(({ id, key, icon }) => (
+            <WithTooltip key={id} label={i18n.t(key)}>
+              <span className="flex min-w-0 flex-1" data-tour={`panel-${id}`}>
+                <TabsTrigger value={id} className="w-full justify-center px-0">
+                  <span aria-hidden>{icon}</span>
+                  <span className="sr-only">{i18n.t(key)}</span>
+                </TabsTrigger>
+              </span>
+            </WithTooltip>
+          ))}
+        </TabsList>
+        <h2 className="shrink-0 px-3 pt-3 pb-1 text-2xs font-semibold tracking-wide text-fg-subtle uppercase">
+          {i18n.t(current?.key ?? 'editor.panels.screens')}
+        </h2>
+        <div className="min-h-0 flex-1 overflow-auto">
+          <TabsContent value="catalog">
+            <CatalogPanel
+              libraries={document.libraries}
+              needsLayout={layoutFirst && screen !== undefined && !hasLayout(screen)}
+              onAdd={
+                onInsertComponent && screen
+                  ? (item) => onInsertComponent(item, selectedNodeId)
+                  : undefined
+              }
             />
-          ) : (
-            <EmptyState title={i18n.t('editor.layers.emptyTitle')}>
-              {i18n.t('editor.layers.emptyBody')}
-            </EmptyState>
-          )}
-        </TabsContent>
-        <TabsContent value="screens">
-          <ScreenList
-            tabId={tabId}
-            editable={editable}
-            document={document}
-            selectedScreenId={screen?.id}
-            onSelect={onSelect}
-            onRun={onRun}
-          />
-        </TabsContent>
-        <TabsContent value="forms">
-          <FormsPanel document={document} editable={editable} screenId={screen?.id} onRun={onRun} />
-        </TabsContent>
-        <TabsContent value="logic">
-          <LogicPanel document={document} screen={screen} editable={editable} onRun={onRun} />
-        </TabsContent>
-        <TabsContent value="data">
-          <DataPanel document={document} editable={editable} onRun={onRun} />
-        </TabsContent>
-        <TabsContent value="trash">
-          <DocumentTrash
-            tabId={tabId}
-            editable={editable}
-            document={document}
-            trashHours={trashHours}
-          />
-        </TabsContent>
-      </div>
-    </Tabs>
+          </TabsContent>
+          <TabsContent value="blocks">
+            <BlocksPanel
+              document={document}
+              screen={screen}
+              selection={selectedNodeId ? [selectedNodeId, ...(extraNodeIds ?? [])] : []}
+              onAdd={
+                onInsertComponent && screen
+                  ? (item) => onInsertComponent(item, selectedNodeId)
+                  : undefined
+              }
+            />
+          </TabsContent>
+          <TabsContent value="layers">
+            {screen ? (
+              <LayerTree
+                document={document}
+                onPanelChange={onPanelChange}
+                onRun={onRun}
+                screen={screen}
+                strings={document.strings}
+                selectedNodeId={selectedNodeId}
+                extraNodeIds={extraNodeIds}
+                onSelect={onSelect}
+                onMoveNode={onMoveNode}
+                canMoveNode={canMoveNode}
+              />
+            ) : (
+              <EmptyState title={i18n.t('editor.layers.emptyTitle')}>
+                {i18n.t('editor.layers.emptyBody')}
+              </EmptyState>
+            )}
+          </TabsContent>
+          <TabsContent value="screens">
+            <ScreenList
+              tabId={tabId}
+              editable={editable}
+              document={document}
+              selectedScreenId={screen?.id}
+              onSelect={onSelect}
+              onRun={onRun}
+            />
+          </TabsContent>
+          <TabsContent value="forms">
+            <FormsPanel
+              document={document}
+              editable={editable}
+              screenId={screen?.id}
+              onRun={onRun}
+            />
+          </TabsContent>
+          <TabsContent value="logic">
+            <LogicPanel
+              document={document}
+              screen={screen}
+              editable={editable}
+              onRun={onRun}
+              onSelectNode={(nodeId) => screen && onSelect(screen.id, nodeId)}
+            />
+          </TabsContent>
+          <TabsContent value="hooks">
+            <HooksPanel
+              document={document}
+              screen={screen}
+              editable={editable}
+              onRun={onRun}
+              onShowHook={(screenId) => {
+                if (screenId !== screen?.id) onSelect(screenId);
+                onPanelChange('logic');
+              }}
+            />
+          </TabsContent>
+          <TabsContent value="data">
+            <DataPanel document={document} editable={editable} onRun={onRun} />
+          </TabsContent>
+          <TabsContent value="trash">
+            <DocumentTrash
+              tabId={tabId}
+              editable={editable}
+              document={document}
+              trashHours={trashHours}
+            />
+          </TabsContent>
+        </div>
+      </Tabs>
+    </>
   );
 }
 
@@ -608,33 +659,6 @@ function ancestorAt(rows: readonly FlowRow[], index: number, depth: number): str
 const parentOfRow = (rows: readonly FlowRow[], screenId: string): string | undefined =>
   rows.find((row) => row.screenId === screenId && !row.reference)?.parentId;
 
-function RenameInput({
-  initial,
-  label,
-  onDone,
-}: {
-  initial: string;
-  label: string;
-  onDone: (value: string | undefined) => void;
-}) {
-  const [value, setValue] = useState(initial);
-  return (
-    <Input
-      size="sm"
-      autoFocus
-      aria-label={label}
-      value={value}
-      onChange={(event) => setValue(event.target.value)}
-      onFocus={(event) => event.target.select()}
-      onBlur={() => onDone(value.trim() || undefined)}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') onDone(value.trim() || undefined);
-        if (event.key === 'Escape') onDone(undefined);
-      }}
-    />
-  );
-}
-
 /** Items already back in the document (e.g. after an undo) are not listed. */
 function isPresent(item: TrashItem, document: RnjbDocument): boolean {
   if (item.kind === 'screen') {
@@ -709,15 +733,136 @@ function dropPositionAt(event: DragEvent<HTMLElement>): DropPosition {
   return ratio < 0.25 ? 'before' : ratio > 0.75 ? 'after' : 'inside';
 }
 
+type LinkKind = LayerLink['kind'];
+
+/** Icon, color and the panel that edits each kind of link. */
+/** The shape and colour of each link (shared with Hooks, Logic, Forms and Data) and the panel that edits it. */
+const LINK_STYLE: Record<LinkKind, { kind: Kind; panel?: string }> = {
+  form: { kind: 'form', panel: 'forms' },
+  handler: { kind: 'effect' },
+  state: { kind: 'value' },
+  param: { kind: 'value' },
+  navigation: { kind: 'nav', panel: 'screens' },
+  hook: { kind: 'value', panel: 'logic' },
+  model: { kind: 'model', panel: 'data' },
+  code: { kind: 'code' },
+};
+const LINK_ORDER = Object.keys(LINK_STYLE) as LinkKind[];
+
+function linkText(link: LayerLink, t: ReturnType<typeof useT>['t']): string {
+  switch (link.kind) {
+    case 'form':
+      return link.form
+        ? t('editor.layers.link.form', { form: link.form, field: link.field })
+        : t('editor.layers.link.formBinding', { field: link.field });
+    case 'handler':
+      return t('editor.layers.link.handler', { prop: link.prop, name: link.name });
+    case 'state':
+      return t('editor.layers.link.state', { prop: link.prop, path: link.path });
+    case 'param':
+      return t('editor.layers.link.param', { prop: link.prop, path: link.path });
+    case 'navigation':
+      return t('editor.layers.link.navigation', { screen: link.screen });
+    case 'hook':
+      return t('editor.layers.link.hook', { hook: link.hook });
+    case 'model':
+      return t('editor.layers.link.model', { model: link.model });
+    case 'code':
+      return t('editor.layers.link.code');
+  }
+}
+
+/** Pointer in the upper half of a row drops before it, in the lower half after it. */
+const halfAt = (event: DragEvent<HTMLElement>): 'before' | 'after' => {
+  const rect = event.currentTarget.getBoundingClientRect();
+  return event.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
+};
+
+/** An insertion line at the depth the dragged item would land, with a dot at its start. */
+function InsertLine({
+  edge,
+  left,
+  valid,
+}: {
+  edge: 'top' | 'bottom';
+  left: number;
+  valid: boolean;
+}) {
+  const color = valid ? 'var(--selection-color)' : 'var(--drop-invalid)';
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute right-1 z-10 h-0.5 rounded-full"
+      style={{ left, background: color, [edge]: -1 }}
+    >
+      <span
+        className="absolute -top-[3px] -left-1 size-2 rounded-full border-2 bg-panel"
+        style={{ borderColor: color }}
+      />
+    </span>
+  );
+}
+
+/** A folder of the layers tree: the screen's logic, its forms, its view. */
+function GroupRow({
+  label,
+  count,
+  open,
+  onToggle,
+}: {
+  label: string;
+  count?: number;
+  open?: boolean;
+  onToggle?: () => void;
+}) {
+  const content = (
+    <>
+      <span className="flex w-3.5 shrink-0 justify-center text-fg-subtle">
+        {onToggle && (
+          <ChevronRight
+            size={11}
+            aria-hidden
+            className={cx('transition-transform', open && 'rotate-90')}
+          />
+        )}
+      </span>
+      <span className="text-xs font-medium text-fg-muted">{label}</span>
+      {count !== undefined && <span className="tabular text-2xs text-fg-subtle">{count}</span>}
+    </>
+  );
+  return onToggle ? (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      className="flex h-7 w-full items-center gap-1 rounded-md pl-1 text-left hover:bg-hover"
+    >
+      {content}
+    </button>
+  ) : (
+    <span className="flex h-7 items-center gap-1 pl-1">{content}</span>
+  );
+}
+
+const ROW_INDENT = 14;
+
 function LayerTree({
+  document,
+  onPanelChange,
+  onRun,
   screen,
+  strings,
   selectedNodeId,
   extraNodeIds,
   onSelect,
   onMoveNode,
   canMoveNode,
 }: {
+  document: RnjbDocument;
+  onPanelChange: (panel: string) => void;
+  onRun: (command: Command) => void;
   screen: Screen;
+  strings: Record<string, string>;
   selectedNodeId: string | undefined;
   extraNodeIds?: readonly string[] | undefined;
   onSelect: (screenId: string, nodeId?: string, additive?: boolean) => void;
@@ -728,7 +873,34 @@ function LayerTree({
   const codeLabel = i18n.t('editor.layers.code');
   const [dragId, setDragId] = useState<string>();
   const [hover, setHover] = useState<{ id: string; position: DropPosition; valid: boolean }>();
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [hookDrag, setHookDrag] = useState<{
+    id: string;
+    over?: { id: string; half: 'before' | 'after' };
+  }>();
+  const expandTimer = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | undefined>(
+    undefined,
+  );
   const movable = onMoveNode !== undefined;
+  const links = useMemo(() => layerLinks(document, screen), [document, screen]);
+  const present = LINK_ORDER.filter((kind) =>
+    [...links.values()].some((list) => list.some((link) => link.kind === kind)),
+  );
+  const listRef = useRef<HTMLUListElement>(null);
+  const focusHook = useHookFocus((state) => state.focus);
+  const variables = hookVariables(screen);
+  const screenForms = document.forms.filter((form) => form.screenId === screen.id);
+  const { hooks } = screen.logic;
+  const [renaming, setRenaming] = useState<string>();
+  const [hoverHook, setHoverHook] = useState<string>();
+  const [hoverNode, setHoverNode] = useState<string>();
+  const showCode = useCodePreview((state) => state.show);
+  const nodeReads = (nodeId: string, hook: string) =>
+    nodeId !== screen.rootId &&
+    (links.get(nodeId) ?? []).some((link) => link.kind === 'hook' && link.hook === hook);
+  const usesOf = (hook: string) =>
+    Object.keys(screen.nodes).filter((nodeId) => nodeReads(nodeId, hook)).length;
+  const hoveredHook = hooks.find((hook) => hook.id === hoverHook)?.hook;
 
   const parentOf = new Map<string, string>();
   for (const node of Object.values(screen.nodes)) {
@@ -738,111 +910,414 @@ function LayerTree({
     const parentId = parentOf.get(id);
     return parentId ? (screen.nodes[parentId]?.children ?? []) : [];
   };
+  // A node picked on the canvas opens its ancestors and comes into view here.
+  useEffect(() => {
+    if (!selectedNodeId) return;
+    const ancestors: string[] = [];
+    for (let id = parentOf.get(selectedNodeId); id; id = parentOf.get(id)) ancestors.push(id);
+    setCollapsed((current) =>
+      ancestors.some((id) => current.has(id))
+        ? new Set([...current].filter((id) => !ancestors.includes(id)))
+        : current,
+    );
+    requestAnimationFrame(() =>
+      listRef.current
+        ?.querySelector(`[data-node="${CSS.escape(selectedNodeId)}"]`)
+        ?.scrollIntoView({ block: 'nearest' }),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedNodeId]);
+
+  const rows: { node: DocumentNode; depth: number }[] = [];
+  let hiddenBelow = Infinity;
+  for (const row of flattenTree(screen)) {
+    if (row.depth > hiddenBelow) continue;
+    hiddenBelow = collapsed.has(row.node.id) ? row.depth : Infinity;
+    rows.push(row);
+  }
+  const toggle = (id: string) =>
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const clearExpandTimer = () => {
+    if (expandTimer.current) clearTimeout(expandTimer.current.timer);
+    expandTimer.current = undefined;
+  };
   const endDrag = () => {
+    clearExpandTimer();
     setDragId(undefined);
     setHover(undefined);
   };
+  const dropHook = (targetId: string, half: 'before' | 'after') => {
+    if (hookDrag && hookDrag.id !== targetId) {
+      const from = hooks.findIndex((hook) => hook.id === hookDrag.id);
+      let to = hooks.findIndex((hook) => hook.id === targetId) + (half === 'after' ? 1 : 0);
+      if (from < to) to -= 1;
+      onRun(moveHookTo(screen.id, hookDrag.id, to));
+    }
+    setHookDrag(undefined);
+  };
 
   return (
-    <ul
-      aria-label={i18n.t('editor.layers.tree', { screen: screen.name })}
-      className="flex flex-col gap-px px-1.5 pb-2"
-    >
-      {flattenTree(screen).map(({ node, depth }) => {
-        const selected = node.id === selectedNodeId || extraNodeIds?.includes(node.id) === true;
-        const name =
-          node.kind === 'component' ? (node.name ?? node.ref.component) : (node.name ?? codeLabel);
-        const siblings = siblingsOf(node.id);
-        const index = siblings.indexOf(node.id);
-        const previous = index > 0 ? siblings[index - 1] : undefined;
-        const next = index >= 0 ? siblings[index + 1] : undefined;
-        const over = hover?.id === node.id ? hover : undefined;
-        return (
-          <li
-            key={node.id}
-            draggable={movable && node.id !== screen.rootId}
-            onDragStart={(event) => {
-              event.dataTransfer.effectAllowed = 'move';
-              // Firefox does not start a drag without data.
-              event.dataTransfer.setData('text/plain', node.id);
-              setDragId(node.id);
-            }}
-            onDragEnd={endDrag}
-            onDragOver={(event) => {
-              if (!dragId || !canMoveNode) return;
-              const position = dropPositionAt(event);
-              const valid = canMoveNode(dragId, node.id, position);
-              if (valid) event.preventDefault();
-              event.dataTransfer.dropEffect = valid ? 'move' : 'none';
-              setHover((current) =>
-                current?.id === node.id && current.position === position && current.valid === valid
-                  ? current
-                  : { id: node.id, position, valid },
+    <>
+      {present.length > 0 && (
+        <div
+          role="group"
+          aria-label={i18n.t('editor.layers.legend')}
+          className="flex flex-wrap gap-1 px-2 pb-1.5"
+        >
+          {present.map((kind) => {
+            const style = LINK_STYLE[kind];
+            const label = i18n.t(`editor.layers.kind.${kind}`);
+            const chip =
+              'inline-flex h-5 items-center gap-1.5 rounded-full px-2 text-2xs text-fg-muted shadow-[inset_0_0_0_1px_var(--line-subtle)]';
+            return style.panel ? (
+              <button
+                key={kind}
+                type="button"
+                className={cx(chip, 'hover:bg-hover hover:text-fg')}
+                onClick={() => onPanelChange(style.panel as string)}
+              >
+                <KindMark kind={style.kind} size={7} />
+                {label}
+              </button>
+            ) : (
+              <span key={kind} className={chip}>
+                <KindMark kind={style.kind} size={7} />
+                {label}
+              </span>
+            );
+          })}
+        </div>
+      )}
+      {(hooks.length > 0 || screenForms.length > 0) && (
+        <div
+          role="group"
+          aria-label={i18n.t('editor.layers.onScreen')}
+          className="flex flex-col px-1.5"
+        >
+          {hooks.length > 0 && (
+            <GroupRow
+              label={i18n.t('editor.layers.logicGroup')}
+              count={hooks.length}
+              open={!collapsed.has('group:logic')}
+              onToggle={() => toggle('group:logic')}
+            />
+          )}
+          {!collapsed.has('group:logic') &&
+            hooks.map((hook) => {
+              const over = hookDrag?.over?.id === hook.id ? hookDrag.over.half : undefined;
+              const variable = variables.get(hook.id);
+              const uses = usesOf(hook.hook);
+              const lit =
+                hoverHook === hook.id ||
+                (hoverNode !== undefined && nodeReads(hoverNode, hook.hook));
+              return (
+                <div
+                  key={hook.id}
+                  draggable={movable && renaming !== hook.id}
+                  onDragStart={(event) => {
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData('text/plain', hook.id);
+                    setHookDrag({ id: hook.id });
+                  }}
+                  onDragEnd={() => setHookDrag(undefined)}
+                  onDragOver={(event) => {
+                    if (!hookDrag) return;
+                    event.preventDefault();
+                    const half = halfAt(event);
+                    if (hookDrag.over?.id !== hook.id || hookDrag.over.half !== half)
+                      setHookDrag({ id: hookDrag.id, over: { id: hook.id, half } });
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    dropHook(hook.id, halfAt(event));
+                  }}
+                  onMouseEnter={() => setHoverHook(hook.id)}
+                  onMouseLeave={() => setHoverHook(undefined)}
+                  className={cx(
+                    'group relative flex h-7 items-center rounded-md',
+                    lit
+                      ? 'bg-[color-mix(in_oklch,var(--kind-value)_10%,transparent)]'
+                      : 'hover:bg-hover',
+                    hookDrag?.id === hook.id && 'opacity-40',
+                  )}
+                >
+                  {over && (
+                    <InsertLine edge={over === 'before' ? 'top' : 'bottom'} left={18} valid />
+                  )}
+                  <span aria-hidden className="w-[18px] shrink-0" />
+                  <KindMark kind={isEffectUsage(hook) ? 'effect' : 'value'} size={9} />
+                  {renaming === hook.id ? (
+                    <span className="min-w-0 flex-1 px-1">
+                      <RenameInput
+                        initial={hook.name ?? variable ?? ''}
+                        label={i18n.t('editor.logic.resultNameOf', { name: hook.hook })}
+                        onDone={(name) => {
+                          setRenaming(undefined);
+                          if (name !== undefined && name !== hook.name)
+                            onRun(updateHook(screen.id, hook.id, { name }));
+                        }}
+                      />
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      title={i18n.t('editor.layers.openHook', { name: hook.hook })}
+                      onClick={() => {
+                        focusHook(hook.id);
+                        onPanelChange('logic');
+                      }}
+                      onDoubleClick={() => movable && variable && setRenaming(hook.id)}
+                      className="flex h-full min-w-0 flex-1 items-center gap-1.5 px-1.5 text-left"
+                    >
+                      <span className="shrink-0 font-mono text-xs text-fg">
+                        {variable ?? hook.hook}
+                      </span>
+                      {variable && (
+                        <span className="min-w-0 truncate text-2xs text-fg-subtle">
+                          {hook.hook}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                  {!isEffectUsage(hook) && (
+                    <span
+                      title={i18n.t('editor.layers.uses', { count: uses })}
+                      className={cx(
+                        'tabular shrink-0 px-1 text-2xs group-hover:hidden',
+                        uses > 0 ? 'text-kind-value' : 'text-fg-subtle',
+                      )}
+                    >
+                      {uses}
+                    </span>
+                  )}
+                  <span className="hidden shrink-0 items-center group-focus-within:flex group-hover:flex">
+                    <IconButton
+                      size="sm"
+                      label={i18n.t('editor.code.openHook', { name: variable ?? hook.hook })}
+                      icon={<FileCode2 size={12} />}
+                      onClick={() => showCode(hook.id)}
+                    />
+                    {movable && (
+                      <IconButton
+                        size="sm"
+                        label={i18n.t('editor.logic.remove', { name: hook.hook })}
+                        icon={<Trash2 size={12} />}
+                        onClick={() => onRun(removeHook(screen.id, hook.id))}
+                      />
+                    )}
+                  </span>
+                </div>
               );
-            }}
-            onDragLeave={() => setHover(undefined)}
-            onDrop={(event) => {
-              event.preventDefault();
-              const position = dropPositionAt(event);
-              if (dragId && canMoveNode?.(dragId, node.id, position)) {
-                onMoveNode?.(dragId, node.id, position);
-              }
-              endDrag();
-            }}
-            className={cx(
-              'group relative',
-              dragId === node.id && 'opacity-50',
-              over &&
-                over.position === 'inside' &&
-                (over.valid
-                  ? 'rounded-md shadow-[inset_0_0_0_1.5px_var(--selection-color)]'
-                  : 'rounded-md shadow-[inset_0_0_0_1.5px_var(--drop-invalid)]'),
-              over &&
-                over.position === 'before' &&
-                (over.valid
-                  ? 'shadow-[0_-2px_0_0_var(--selection-color)]'
-                  : 'shadow-[0_-2px_0_0_var(--drop-invalid)]'),
-              over &&
-                over.position === 'after' &&
-                (over.valid
-                  ? 'shadow-[0_2px_0_0_var(--selection-color)]'
-                  : 'shadow-[0_2px_0_0_var(--drop-invalid)]'),
-            )}
-          >
-            <button
-              type="button"
-              aria-current={selected || undefined}
-              onClick={(event) => onSelect(screen.id, node.id, event.shiftKey)}
-              style={{ paddingLeft: 8 + Math.min(depth, 12) * 12 }}
-              className={cx(rowClass(selected, 'sm'), movable && selected && 'pr-14')}
+            })}
+          {screenForms.length > 0 && (
+            <GroupRow
+              label={i18n.t('editor.layers.formsGroup')}
+              count={screenForms.length}
+              open={!collapsed.has('group:forms')}
+              onToggle={() => toggle('group:forms')}
+            />
+          )}
+          {!collapsed.has('group:forms') &&
+            screenForms.map((form) => (
+              <button
+                key={form.id}
+                type="button"
+                title={i18n.t('editor.layers.openForm', { name: form.name })}
+                onClick={() => onPanelChange('forms')}
+                className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md pr-2 text-left hover:bg-hover"
+              >
+                <span aria-hidden className="w-[18px] shrink-0" />
+                <KindMark kind="form" size={9} />
+                <span className="truncate px-0.5 text-xs">{form.name}</span>
+                <span className="text-2xs text-fg-subtle">
+                  {i18n.t('editor.layers.fields', { count: form.fields.length })}
+                </span>
+              </button>
+            ))}
+          <span aria-hidden className="mx-1 my-1.5 h-px bg-line-subtle" />
+        </div>
+      )}
+      {(hooks.length > 0 || screenForms.length > 0) && (
+        <div className="px-1.5">
+          <GroupRow label={i18n.t('editor.layers.viewGroup')} />
+        </div>
+      )}
+      <ul
+        ref={listRef}
+        aria-label={i18n.t('editor.layers.tree', { screen: screen.name })}
+        className="flex flex-col px-1.5 pb-2"
+      >
+        {rows.map(({ node, depth }) => {
+          const selected = node.id === selectedNodeId || extraNodeIds?.includes(node.id) === true;
+          const name =
+            node.kind === 'component'
+              ? (node.name ?? node.ref.component)
+              : (node.name ?? codeLabel);
+          const text = textPropOf(node, strings)?.text;
+          const slot = node.kind === 'component' ? node.slot?.prop : undefined;
+          const siblings = siblingsOf(node.id);
+          const index = siblings.indexOf(node.id);
+          const previous = index > 0 ? siblings[index - 1] : undefined;
+          const next = index >= 0 ? siblings[index + 1] : undefined;
+          const over = hover?.id === node.id ? hover : undefined;
+          const nodeLinks = links.get(node.id) ?? [];
+          const described = nodeLinks.map((link) => linkText(link, i18n.t)).join(' · ');
+          const grabbable = movable && node.id !== screen.rootId;
+          const hasChildren = node.children.length > 0;
+          const isCollapsed = collapsed.has(node.id);
+          const indent = 4 + Math.min(depth, 12) * ROW_INDENT;
+          return (
+            <li
+              key={node.id}
+              data-node={node.id}
+              draggable={grabbable}
+              onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = 'move';
+                // Firefox does not start a drag without data.
+                event.dataTransfer.setData('text/plain', node.id);
+                setDragId(node.id);
+              }}
+              onDragEnd={endDrag}
+              onDragOver={(event) => {
+                if (!dragId || !canMoveNode) return;
+                const position = dropPositionAt(event);
+                const valid = canMoveNode(dragId, node.id, position);
+                if (valid) event.preventDefault();
+                event.dataTransfer.dropEffect = valid ? 'move' : 'none';
+                // Held over a folded group, it opens, as in Photoshop.
+                if (position === 'inside' && isCollapsed && expandTimer.current?.id !== node.id) {
+                  clearExpandTimer();
+                  expandTimer.current = {
+                    id: node.id,
+                    timer: setTimeout(() => toggle(node.id), 600),
+                  };
+                } else if (position !== 'inside') clearExpandTimer();
+                setHover((current) =>
+                  current?.id === node.id &&
+                  current.position === position &&
+                  current.valid === valid
+                    ? current
+                    : { id: node.id, position, valid },
+                );
+              }}
+              onDragLeave={() => setHover(undefined)}
+              onDrop={(event) => {
+                event.preventDefault();
+                const position = dropPositionAt(event);
+                if (dragId && canMoveNode?.(dragId, node.id, position)) {
+                  onMoveNode?.(dragId, node.id, position);
+                }
+                endDrag();
+              }}
+              onMouseEnter={() => setHoverNode(node.id)}
+              onMouseLeave={() => setHoverNode(undefined)}
+              className={cx(
+                'group relative flex items-center rounded-md',
+                dragId === node.id && 'opacity-40',
+                over?.position === 'inside' &&
+                  (over.valid
+                    ? 'bg-accent-subtle shadow-[inset_0_0_0_1.5px_var(--selection-color)]'
+                    : 'shadow-[inset_0_0_0_1.5px_var(--drop-invalid)]'),
+              )}
             >
-              <span className={cx('truncate', node.kind === 'code' && 'italic text-fg-muted')}>
-                {name}
-              </span>
-            </button>
-            {movable && node.id === selectedNodeId && node.id !== screen.rootId && (
-              <span className="absolute top-0 right-1 flex h-6 items-center">
-                <IconButton
-                  size="sm"
-                  label={i18n.t('editor.layers.moveUp', { name })}
-                  icon={<ChevronUp size={12} />}
-                  disabled={previous === undefined || !canMoveNode?.(node.id, previous, 'before')}
-                  onClick={() =>
-                    previous !== undefined && onMoveNode?.(node.id, previous, 'before')
-                  }
+              {over && over.position !== 'inside' && (
+                <InsertLine
+                  edge={over.position === 'before' ? 'top' : 'bottom'}
+                  left={indent + 14}
+                  valid={over.valid}
                 />
-                <IconButton
-                  size="sm"
-                  label={i18n.t('editor.layers.moveDown', { name })}
-                  icon={<ChevronDown size={12} />}
-                  disabled={next === undefined || !canMoveNode?.(node.id, next, 'after')}
-                  onClick={() => next !== undefined && onMoveNode?.(node.id, next, 'after')}
-                />
-              </span>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+              )}
+              <span aria-hidden className="shrink-0" style={{ width: indent }} />
+              {hasChildren ? (
+                <button
+                  type="button"
+                  aria-label={i18n.t(
+                    isCollapsed ? 'editor.layers.expand' : 'editor.layers.collapse',
+                    { name },
+                  )}
+                  aria-expanded={!isCollapsed}
+                  onClick={() => toggle(node.id)}
+                  className="flex h-7 w-3.5 shrink-0 items-center justify-center text-fg-subtle hover:text-fg"
+                >
+                  <ChevronRight
+                    size={11}
+                    aria-hidden
+                    className={cx('transition-transform', !isCollapsed && 'rotate-90')}
+                  />
+                </button>
+              ) : (
+                <span aria-hidden className="w-3.5 shrink-0" />
+              )}
+              <button
+                type="button"
+                aria-current={selected || undefined}
+                aria-description={described || undefined}
+                title={described || undefined}
+                onClick={(event) => onSelect(screen.id, node.id, event.shiftKey)}
+                className={cx(
+                  'flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md pr-2 pl-1 text-left text-xs',
+                  selected
+                    ? 'bg-accent-subtle font-medium text-accent-fg shadow-[inset_2px_0_0_var(--selection-color)]'
+                    : hoveredHook && nodeReads(node.id, hoveredHook)
+                      ? 'bg-[color-mix(in_oklch,var(--kind-value)_12%,transparent)] text-fg'
+                      : 'text-fg hover:bg-hover',
+                  movable && selected && 'pr-14',
+                )}
+              >
+                {grabbable && (
+                  <GripVertical
+                    size={11}
+                    aria-hidden
+                    className="-ml-0.5 shrink-0 cursor-grab text-fg-subtle opacity-30 group-hover:opacity-100"
+                  />
+                )}
+                <span className={cx('truncate', node.kind === 'code' && 'italic text-fg-muted')}>
+                  {name}
+                </span>
+                {/* Its text tells equal components apart; the row keeps the component's name. */}
+                {(slot || text) && (
+                  <span aria-hidden className="min-w-0 flex-1 truncate font-sans text-fg-subtle">
+                    {[slot && `→ ${slot}`, text].filter(Boolean).join(' · ')}
+                  </span>
+                )}
+                {nodeLinks.length > 0 && (
+                  <span aria-hidden className="ml-auto flex shrink-0 items-center gap-0.5">
+                    {[...new Set(nodeLinks.map((link) => LINK_STYLE[link.kind].kind))].map(
+                      (kind) => (
+                        <KindMark key={kind} kind={kind} size={7} />
+                      ),
+                    )}
+                  </span>
+                )}
+              </button>
+              {movable && node.id === selectedNodeId && node.id !== screen.rootId && (
+                <span className="absolute top-0 right-1 flex h-7 items-center">
+                  <IconButton
+                    size="sm"
+                    label={i18n.t('editor.layers.moveUp', { name })}
+                    icon={<ChevronUp size={12} />}
+                    disabled={previous === undefined || !canMoveNode?.(node.id, previous, 'before')}
+                    onClick={() =>
+                      previous !== undefined && onMoveNode?.(node.id, previous, 'before')
+                    }
+                  />
+                  <IconButton
+                    size="sm"
+                    label={i18n.t('editor.layers.moveDown', { name })}
+                    icon={<ChevronDown size={12} />}
+                    disabled={next === undefined || !canMoveNode?.(node.id, next, 'after')}
+                    onClick={() => next !== undefined && onMoveNode?.(node.id, next, 'after')}
+                  />
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }

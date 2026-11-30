@@ -13,6 +13,7 @@
   --hover-outline: color-mix(in oklch, var(--accent) 40%, transparent);
   --drop-valid: color-mix(in oklch, var(--accent) 8%, transparent);
   --drop-invalid: var(--danger);
+  --snap-guide: oklch(0.62 0.26 340);
   --duration-fast: 120ms;
   --duration-base: 180ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -82,6 +83,12 @@
   --info-fg: var(--cyan-11);
   --info-subtle: var(--cyan-3);
   --info-line: var(--cyan-6);
+  --kind-value: var(--blue-11);
+  --kind-effect: var(--amber-11);
+  --kind-form: var(--green-11);
+  --kind-nav: var(--cyan-11);
+  --kind-model: var(--gray-11);
+  --kind-code: var(--gray-10);
   --canvas: var(--gray-4);
   --chrome: var(--gray-3);
   --panel: var(--gray-1);
@@ -160,6 +167,12 @@
   --info-fg: var(--cyan-11);
   --info-subtle: var(--cyan-3);
   --info-line: var(--cyan-6);
+  --kind-value: var(--blue-11);
+  --kind-effect: var(--amber-11);
+  --kind-form: var(--green-11);
+  --kind-nav: var(--cyan-11);
+  --kind-model: var(--gray-11);
+  --kind-code: var(--gray-10);
   --canvas: var(--gray-1);
   --chrome: var(--gray-1);
   --panel: var(--gray-2);

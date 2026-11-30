@@ -118,6 +118,7 @@ export async function extractLibrary(
     package: pkg,
     packageVersion: extracted.packageVersion,
     components,
+    hooks: extracted.hooks.length > 0 ? extracted.hooks : undefined,
   };
   if (!context.dryRun)
     await context.workspace.write(relative, `${JSON.stringify(pack, null, 2)}\n`);

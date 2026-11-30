@@ -24,6 +24,16 @@ export const teamConfigSchema = z.strictObject({
     })
     .optional(),
   checks: z.array(z.string().min(1)).optional(),
+  /** How the team wants screens to be built. */
+  rules: z
+    .strictObject({
+      /**
+       * Components go inside a layout container (SafeAreaView, ScrollView, a row or a column),
+       * never straight on the screen. On unless the team turns it off.
+       */
+      layoutFirst: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 export type TeamConfig = z.infer<typeof teamConfigSchema>;

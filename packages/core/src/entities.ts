@@ -82,10 +82,20 @@ export interface CodeBlock {
   origin?: { file: string; start: number; end: number };
 }
 
+/**
+ * A prop of the parent this node fills instead of being one of its children: `icon={<Icon />}`,
+ * or `icon={() => <Icon />}` when the prop takes a component (`component`).
+ */
+export interface NodeSlot {
+  prop: string;
+  component?: true;
+}
+
 export interface ComponentNode {
   id: string;
   kind: 'component';
   name?: string;
+  slot?: NodeSlot;
   ref: ComponentRef;
   props: Record<string, PropValue>;
   children: string[];
@@ -112,9 +122,13 @@ export interface ScreenState {
 export interface HookUsage {
   id: string;
   hook: string;
+  /** What its result is called in the code (`count`); without it, one is derived from the hook. */
+  name?: string;
   library: string;
   version: string;
   bindings: Record<string, string>;
+  /** Names of `bindings` in argument order; the file sorts object keys, so order lives here. */
+  argOrder?: string[];
   dependencies: string[];
   body?: CodeBlock;
 }

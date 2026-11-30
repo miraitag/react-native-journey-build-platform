@@ -13,3 +13,16 @@ export const useCatalogDrag = create<DragState>((set) => ({
   start: (dragged) => set({ dragged }),
   end: () => set({ dragged: undefined }),
 }));
+
+interface HookDragState {
+  /** The hook being dragged and what dropping it on a screen does. */
+  dragged: { name: string; drop: (screenId: string) => void } | undefined;
+  start: (dragged: { name: string; drop: (screenId: string) => void }) => void;
+  end: () => void;
+}
+
+export const useHookDrag = create<HookDragState>((set) => ({
+  dragged: undefined,
+  start: (dragged) => set({ dragged }),
+  end: () => set({ dragged: undefined }),
+}));

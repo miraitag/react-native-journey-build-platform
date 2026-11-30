@@ -184,18 +184,32 @@ export async function saveAs(id: string): Promise<SaveOutcome> {
       await markSaved(id, revision, { type: 'file', name: handle.name });
       return 'saved';
     }
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/json' }));
-    const link = Object.assign(document.createElement('a'), {
-      href: url,
-      download: `${slug}.rnjb`,
-    });
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    triggerDownload(bytes, `${slug}.rnjb`);
     toast.info(i18n.t('save.downloaded'));
     return 'pending';
   } catch (error) {
     reportError(error, i18n);
     return 'failed';
+  }
+}
+
+function triggerDownload(bytes: BlobPart, name: string): void {
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/json' }));
+  Object.assign(document.createElement('a'), { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Downloads a copy of the `.rnjb` to share it; the tab keeps its own source. */
+export async function downloadDocument(id: string): Promise<void> {
+  const tab = tabOf(id);
+  if (!tab?.document || tab.status !== 'ready' || tab.mode === 'recovery') return;
+  const i18n = currentTranslator();
+  try {
+    const { bytes } = await documentHost.serialize(id, 'raw');
+    triggerDownload(bytes, `${tab.document.meta.slug}.rnjb`);
+    toast.success(i18n.t('save.exported', { name: `${tab.document.meta.slug}.rnjb` }));
+  } catch (error) {
+    reportError(error, i18n);
   }
 }
 

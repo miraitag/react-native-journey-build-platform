@@ -46,6 +46,18 @@ async function configureWorkspace() {
 }
 
 describe('security (ADR 0004)', () => {
+  it('reports an unexpected failure with its cause, not as an unreachable service', async () => {
+    app.get('/v1/boom', async () => {
+      throw new Error('disk on fire');
+    });
+    const response = await app.inject({ url: '/v1/boom', headers: authed });
+    expect(response.statusCode).toBe(500);
+    expect(response.json().error).toMatchObject({
+      code: 'RNJB-407',
+      params: { message: 'disk on fire' },
+    });
+  });
+
   it('serves health without token but checks the host', async () => {
     expect((await app.inject({ url: '/v1/health', headers: { host } })).statusCode).toBe(200);
     const rebinding = await app.inject({

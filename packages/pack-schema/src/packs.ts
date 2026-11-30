@@ -30,6 +30,11 @@ export const propManifestSchema = z.strictObject({
   options: z.array(z.union([z.string(), z.number(), z.boolean()])).optional(),
   optional: z.boolean(),
   default: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional(),
+  /**
+   * The prop takes another component: as an element (`icon={<Icon />}`) or as a component or
+   * render function (`icon={Icon}`, `renderHeader={() => <Header />}`).
+   */
+  slot: z.enum(['element', 'component']).optional(),
   origin,
 });
 
@@ -40,6 +45,14 @@ export const componentManifestSchema = z.strictObject({
   props: z.array(propManifestSchema),
   /** Prop names whose literal unions generate variants. */
   variantProps: z.array(z.string()).optional(),
+  /**
+   * When the props are a union of shapes (`{ category: 'a'; name: A } | { category: 'b'; name: B }`):
+   * the values each shape admits per prop. A prop missing from a shape is free in it; an empty
+   * list means the shape forbids it (`type?: never`).
+   */
+  combinations: z
+    .array(z.record(z.string(), z.array(z.union([z.string(), z.number(), z.boolean()]))))
+    .optional(),
   nesting: z
     .strictObject({
       acceptsChildren: z.boolean(),
@@ -62,6 +75,20 @@ export const componentManifestSchema = z.strictObject({
 
 const tokenGroup = z.record(z.string(), z.union([z.string(), z.number()]));
 
+/** A hook a screen can call (§7.5): from a hooks pack, a library's exports or React itself. */
+export const hookManifestSchema = z.strictObject({
+  name: z.string().regex(/^use[A-Z0-9]/),
+  importPath: z.string().min(1),
+  library: z.string().min(1),
+  signature: z.string().min(1),
+  isEffect: z.boolean(),
+  allowedLayers: z.array(layer).min(1),
+  /** What it does, from the library's JSDoc or the built-in catalog. */
+  description: z.string().optional(),
+  /** What each parameter is for, in plain words, by parameter name. */
+  params: z.record(z.string(), z.string()).optional(),
+});
+
 export const libraryPackSchema = z.strictObject({
   ...packBase,
   kind: z.literal('library'),
@@ -70,6 +97,8 @@ export const libraryPackSchema = z.strictObject({
   packageVersion: z.string().min(1),
   importTemplate: z.string().min(1).optional(),
   components: z.array(componentManifestSchema),
+  /** Hooks the library exports, extracted with its components. */
+  hooks: z.array(hookManifestSchema).optional(),
   icons: z
     .strictObject({
       component: z.string().min(1),
@@ -104,16 +133,7 @@ export const libraryPackSchema = z.strictObject({
 export const hooksPackSchema = z.strictObject({
   ...packBase,
   kind: z.literal('hooks'),
-  hooks: z.array(
-    z.strictObject({
-      name: z.string().regex(/^use[A-Z0-9]/),
-      importPath: z.string().min(1),
-      library: z.string().min(1),
-      signature: z.string().min(1),
-      isEffect: z.boolean(),
-      allowedLayers: z.array(layer).min(1),
-    }),
-  ),
+  hooks: z.array(hookManifestSchema),
 });
 
 // ---------------------------------------------------------------------------
@@ -308,3 +328,4 @@ export type Pack = z.infer<typeof packSchema>;
 export type PackKind = Pack['kind'];
 export type ComponentManifest = z.infer<typeof componentManifestSchema>;
 export type PropManifest = z.infer<typeof propManifestSchema>;
+export type HookManifest = z.infer<typeof hookManifestSchema>;

@@ -23,8 +23,10 @@ import {
   type GatewayMethod,
   type RnjbDocument,
 } from '@rnjb/core';
-import { Button, EmptyState, IconButton, Input, Select, Switch } from '@rnjb/ui';
+import { Button, EmptyState, IconButton, Input, Select, Switch, cx } from '@rnjb/ui';
+import { KindMark, type Kind } from './kinds.tsx';
 import { useT } from '../app/preferences.ts';
+import { manifestOfNode } from './manifests.ts';
 import { CommitInput } from './CommitInput.tsx';
 import { useLibraries } from '../services/library-store.ts';
 import { useSimulatedErrors } from './simulated-errors-store.ts';
@@ -77,8 +79,17 @@ function AddRow({
   );
 }
 
-const HEADING = 'text-xs font-medium';
-const CARD = 'flex flex-col gap-2 rounded-md p-2 shadow-[inset_0_0_0_1px_var(--line-subtle)]';
+const HEADING = 'text-xs font-medium text-fg-muted';
+/** A form, model or gateway: its contents hang from a thin line in the colour of its kind. */
+const groupOf = (kind: Kind) =>
+  cx(
+    'flex flex-col gap-2 border-l-2 py-0.5 pl-2.5',
+    {
+      form: 'border-[color-mix(in_oklch,var(--kind-form)_45%,transparent)]',
+      model: 'border-[color-mix(in_oklch,var(--kind-model)_45%,transparent)]',
+      code: 'border-[color-mix(in_oklch,var(--kind-code)_45%,transparent)]',
+    }[kind as 'form' | 'model' | 'code'],
+  );
 
 // ---------------------------------------------------------------------------
 // Data (§14.3)
@@ -156,8 +167,9 @@ function ModelCard({
   const i18n = useT();
   const setFields = (fields: DomainModel['fields']) => onRun(setModelFields(model.id, fields));
   return (
-    <div role="group" aria-label={model.name} className={CARD}>
+    <div role="group" aria-label={model.name} className={groupOf('model')}>
       <div className="flex items-center gap-1.5">
+        <KindMark kind="model" size={9} className="-ml-[15.5px] bg-panel" />
         <CommitInput
           mono
           label={i18n.t('editor.data.modelName')}
@@ -243,8 +255,9 @@ function GatewayCard({
   const update = (patch: Parameters<typeof updateGatewayMethod>[1]) =>
     onRun(updateGatewayMethod(method.id, patch));
   return (
-    <div role="group" aria-label={method.name} className={CARD}>
+    <div role="group" aria-label={method.name} className={groupOf('code')}>
       <div className="flex items-center gap-1.5">
+        <KindMark kind="code" size={9} className="-ml-[15.5px] bg-panel" />
         <Select
           aria-label={i18n.t('editor.data.httpMethod', { name: method.name })}
           disabled={disabled}
@@ -372,8 +385,9 @@ function FormCard({
 }) {
   const i18n = useT();
   return (
-    <div role="group" aria-label={form.name} className={CARD}>
+    <div role="group" aria-label={form.name} className={groupOf('form')}>
       <div className="flex items-center gap-1.5">
+        <KindMark kind="form" size={9} className="-ml-[15.5px] bg-panel" />
         <CommitInput
           mono
           label={i18n.t('editor.forms.formName')}
@@ -471,12 +485,7 @@ function FieldRow({
   const boundNode = field.nodeId ? components.find((node) => node.id === field.nodeId) : undefined;
   const bound = boundNode !== undefined;
   const libraries = useLibraries((state) => state.packs);
-  const errorProp = boundNode
-    ? libraries
-        .find((pack) => pack.package === boundNode.ref.package)
-        ?.components.find((component) => component.name === boundNode.ref.component)?.formBinding
-        ?.error
-    : undefined;
+  const errorProp = manifestOfNode(libraries, boundNode)?.formBinding?.error;
   const simulated = useSimulatedErrors((state) => state.fields[field.id] === true);
   const toggleSimulated = useSimulatedErrors((state) => state.toggle);
   const rules = [

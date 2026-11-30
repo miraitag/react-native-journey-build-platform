@@ -1,3 +1,4 @@
+import { parseTeamConfig } from '@rnjb/pack-schema';
 import { create } from 'zustand';
 import type { WorkspaceEntry } from '@rnjb/core';
 import type { LocalSettings } from '@rnjb/pack-schema';
@@ -28,6 +29,8 @@ interface ServiceState {
   settings: LocalSettings | undefined;
   index: WorkspaceIndex | undefined;
   indexing: boolean;
+  /** Team rule (`rnjb.team.json`): components only go inside a layout container. On by default. */
+  layoutFirst: boolean;
   connect: () => Promise<void>;
   refreshIndex: () => Promise<void>;
   saveSettings: (settings: LocalSettings) => Promise<LocalSettings>;
@@ -38,6 +41,7 @@ export const useService = create<ServiceState>((set, get) => ({
   settings: undefined,
   index: undefined,
   indexing: false,
+  layoutFirst: true,
 
   connect: async () => {
     if (get().status !== 'online') set({ status: 'checking' });
@@ -62,6 +66,11 @@ export const useService = create<ServiceState>((set, get) => ({
     set({ indexing: true });
     try {
       set({ index: await localService.index() });
+      const team = await localService.readFile('rnjb.team.json').then(
+        (file) => parseTeamConfig(file.contents),
+        () => undefined,
+      );
+      set({ layoutFirst: (team?.ok && team.value.rules?.layoutFirst) ?? true });
     } finally {
       set({ indexing: false });
     }

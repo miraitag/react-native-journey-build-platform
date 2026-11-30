@@ -8,6 +8,7 @@ import {
   type Command,
   type NodeFragment,
   type Screen,
+  parentNodeOf,
 } from '@rnjb/core';
 import { currentTranslator } from '../app/preferences.ts';
 import { reportError } from '../app/report-error.ts';
@@ -84,6 +85,11 @@ export function duplicateSelection(tabId: string): boolean {
   const current = editing(tabId);
   const ids = current ? selectionOf(current.tab.view) : [];
   if (!current || ids.length === 0) return false;
+  // A slot holds one component: its copy would have nowhere to go.
+  if (ids.some((id) => (current.screen.nodes[id] as { slot?: unknown } | undefined)?.slot)) {
+    toast.error(currentTranslator().t('editor.catalog.cannotNest'));
+    return true;
+  }
   apply(
     tabId,
     duplicateNodes(current.screen.id, ids, (created) => select(tabId, created)),
@@ -112,9 +118,7 @@ export function moveSelection(tabId: string, delta: -1 | 1): boolean {
   const nodeId = current?.tab.view.selectedNodeId;
   if (!current || !nodeId || (current.tab.view.extraNodeIds ?? []).length > 0) return false;
   const { screen } = current;
-  const siblings = Object.values(screen.nodes).find((node) =>
-    node.children.includes(nodeId),
-  )?.children;
+  const siblings = parentNodeOf(screen, nodeId)?.children;
   const sibling = siblings?.[siblings.indexOf(nodeId) + delta];
   if (!sibling) return true;
   const command = moveNodeCommand(

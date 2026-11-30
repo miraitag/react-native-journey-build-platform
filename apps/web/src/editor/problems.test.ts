@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createDocument, type RnjbDocument } from '@rnjb/core';
-import { computeProblems, unresolvedLibraryCount } from './problems.ts';
+import {
+  computeProblems,
+  extraFormProblems,
+  hookOrderProblems,
+  unresolvedLibraryCount,
+} from './problems.ts';
 
 const clock = { now: () => '2025-01-01T00:00:00.000Z' };
 
@@ -144,6 +149,45 @@ describe('computeProblems', () => {
     ];
     expect(computeProblems(document, [], new Set(), { libraries: [] })).toMatchObject([
       { id: 'field-node-x', severity: 'error' },
+    ]);
+  });
+});
+
+describe('hookOrderProblems', () => {
+  it('flags an argument that reads its own result or a later one', () => {
+    const document = base();
+    const usage = (id: string, hook: string, bindings: Record<string, string> = {}) => ({
+      id,
+      hook,
+      library: 'react',
+      version: '*',
+      bindings,
+      dependencies: [],
+    });
+    const withHooks = screen('a');
+    withHooks.logic.hooks = [
+      // A property of something else is not the later result `stateResult`.
+      usage('s0', 'useRef', { initial: 'route.params.stateResult' }),
+      usage('s1', 'useState', { initial: 'stateResult' }),
+      usage('s2', 'useState', { initial: 'stateResult.length' }),
+      usage('s3', 'useMemo', { factory: '() => memoResult' }),
+    ];
+    document.screens = [withHooks];
+    expect(hookOrderProblems(document).map((problem) => problem.id)).toEqual([
+      'hook-order-s1',
+      'hook-order-s3',
+    ]);
+  });
+});
+
+describe('extraFormProblems', () => {
+  it('warns about every form of a screen after the first, which the export does not wire', () => {
+    const document = base();
+    document.screens = [screen('a')];
+    const form = (id: string) => ({ id, screenId: 'a', name: id, dynamic: false, fields: [] });
+    document.forms = [form('login'), form('newsletter')];
+    expect(extraFormProblems(document).map((problem) => problem.id)).toEqual([
+      'extra-form-newsletter',
     ]);
   });
 });

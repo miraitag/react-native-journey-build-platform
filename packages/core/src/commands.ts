@@ -10,6 +10,7 @@ import type {
   JsonValue,
   Layout,
   LibraryRef,
+  NodeSlot,
   ProfileRef,
   PropValue,
   RnjbDocument,
@@ -321,6 +322,8 @@ export interface InsertNodeInput {
   node: DocumentNode;
   /** Optional subtree (e.g. a block) keyed by its original ids; copied with fresh ids. */
   subtree?: Record<string, DocumentNode>;
+  /** The prop of the parent the new node fills; without it, the node is one of its children. */
+  slot?: NodeSlot;
 }
 
 export const insertNode =
@@ -339,6 +342,12 @@ export const insertNode =
       return id;
     };
     const newId = copy(input.node.id);
+    // The slot belongs to where the node lands, not to where it was copied from.
+    const created = screen.nodes[newId];
+    if (created?.kind === 'component') {
+      if (input.slot) created.slot = input.slot;
+      else delete created.slot;
+    }
     const index = input.index ?? parent.children.length;
     parent.children.splice(Math.max(0, Math.min(index, parent.children.length)), 0, newId);
     onCreated?.(newId);
@@ -360,7 +369,14 @@ export const removeNode =
   };
 
 export const moveNode =
-  (screenId: string, nodeId: string, newParentId: string, index: number): Command =>
+  (
+    screenId: string,
+    nodeId: string,
+    newParentId: string,
+    index: number,
+    /** The prop of the new parent the node fills; without it, the node is one of its children. */
+    slot?: NodeSlot,
+  ): Command =>
   (draft) => {
     const screen = screenOf(draft, screenId);
     if (screen.rootId === nodeId) throw new RnjbError('RNJB-604', { nodeId });
@@ -372,6 +388,21 @@ export const moveNode =
     if (oldParent) oldParent.children = oldParent.children.filter((child) => child !== nodeId);
     const target = Math.max(0, Math.min(index, newParent.children.length));
     newParent.children.splice(target, 0, nodeId);
+    const node = nodeOf(screen, nodeId);
+    if (node.kind === 'component') {
+      if (slot) node.slot = slot;
+      else delete node.slot;
+    }
+  };
+
+/** Moves a node between the children of its parent and one of its slots, or between slots. */
+export const setNodeSlot =
+  (screenId: string, nodeId: string, slot: NodeSlot | undefined): Command =>
+  (draft) => {
+    const node = nodeOf(screenOf(draft, screenId), nodeId);
+    if (node.kind !== 'component') throw new RnjbError('RNJB-601', { nodeId });
+    if (slot) node.slot = slot;
+    else delete node.slot;
   };
 
 export const setProp =

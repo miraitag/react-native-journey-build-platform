@@ -28,6 +28,7 @@ const sameProp = (a: PropManifest, b: PropManifest) =>
   a.kind === b.kind &&
   a.optional === b.optional &&
   a.default === b.default &&
+  a.slot === b.slot &&
   JSON.stringify(a.options ?? null) === JSON.stringify(b.options ?? null);
 
 function diffComponent(
@@ -47,6 +48,15 @@ function diffComponent(
       })
       .map(([name]) => name),
   };
+  // Which values go together changed: reported on the props it constrains.
+  if (JSON.stringify(previous.combinations ?? null) !== JSON.stringify(next.combinations ?? null)) {
+    const involved = new Set(
+      [...(previous.combinations ?? []), ...(next.combinations ?? [])].flatMap(Object.keys),
+    );
+    for (const name of involved)
+      if (after.has(name) && before.has(name) && !change.changedProps.includes(name))
+        change.changedProps.push(name);
+  }
   return change.addedProps.length + change.removedProps.length + change.changedProps.length > 0
     ? change
     : undefined;
