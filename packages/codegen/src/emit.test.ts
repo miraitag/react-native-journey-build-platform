@@ -731,6 +731,55 @@ describe('journey components', () => {
     expect(code.match(/paddingTop: 16/g)).toHaveLength(1);
   });
 
+  it('lists code that reads a hook of the screen instead of emitting a broken component', () => {
+    const document = withComponent(['a']);
+    const component = document.components?.[0] as JourneyComponent;
+    const first = document.screens[0] as Screen;
+    const broken: RnjbDocument = {
+      ...document,
+      screens: [
+        {
+          ...first,
+          logic: {
+            ...first.logic,
+            hooks: [
+              {
+                id: 'hc',
+                hook: 'useState',
+                name: 'cart',
+                library: 'react',
+                version: '*',
+                bindings: { initial: '0' },
+                dependencies: [],
+              },
+            ],
+          },
+        },
+        ...document.screens.slice(1),
+      ],
+      components: [
+        {
+          ...component,
+          nodes: {
+            ...component.nodes,
+            r: view('r', { children: ['t', 'k'] }),
+            k: {
+              id: 'k',
+              kind: 'code',
+              code: { language: 'tsx', source: 'cart', imports: [] },
+              children: [],
+            },
+          },
+        },
+      ],
+    };
+    expect(emitProject(broken, defaultProfile).missing).toEqual([
+      { kind: 'component', screen: 'OfferCard', name: 'k' },
+    ]);
+    // Its own props and hooks are not a screen's: nothing is listed for them.
+    expect(emitProject(withComponent(['a']), defaultProfile).missing).toEqual([]);
+  });
+
   it('lists components whose file names collide instead of overwriting one', () => {
     const document = withComponent(['a']);
     const component = document.components?.[0] as JourneyComponent;

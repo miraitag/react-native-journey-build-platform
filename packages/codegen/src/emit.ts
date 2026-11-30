@@ -2,6 +2,8 @@ import {
   escapeRegExp,
   hookDeclaration,
   hookArguments,
+  hookNames,
+  readsName,
   hookVariables,
   instancesOf,
   isEffectUsage,
@@ -829,6 +831,8 @@ function emitComponent(
   files: { component: string; props: string },
   missing: MissingCodec[],
   layout: Layout,
+  /** Hook results of the screens that use it: names it cannot read. */
+  outer: ReadonlySet<string>,
 ): string {
   const owner: Screen = { ...component, states: [] };
   const imports = new Imports(files.component, layout);
@@ -840,6 +844,22 @@ function emitComponent(
       Object.values(node.props).some((v) => v.type === 'binding' && v.source !== 'prop')
     )
       missing.push({ kind: 'component', screen: component.name, name: node.name ?? node.id });
+  // Code that reads a hook of the screen it came from has no such name here.
+  const own = new Set([
+    ...component.props.map((prop) => prop.name),
+    ...component.logic.hooks.flatMap((hook) => hookNames(owner, hook.id)),
+  ]);
+  const foreign = [...outer].filter((name) => !own.has(name));
+  for (const node of Object.values(component.nodes)) {
+    const texts =
+      node.kind === 'code'
+        ? [node.code.source]
+        : Object.values(node.props).flatMap((value) =>
+            value.type === 'expression' ? [value.code] : [],
+          );
+    if (texts.some((text) => foreign.some((name) => readsName(text, name))))
+      missing.push({ kind: 'component', screen: component.name, name: node.name ?? node.id });
+  }
   const body = emitNode(owner, owner.rootId, imports, styles, missing, 2);
   const logic = emitLogic(
     owner,
@@ -1205,7 +1225,13 @@ export function emitProject(
     if (!where) continue;
     componentFiles[component.id] = where;
     files[where.props] = emitComponentProps(component);
-    files[where.component] = emitComponent(component, where, missing, layout);
+    const outer = new Set(
+      instancesOf(doc, component.id).flatMap(({ screenId }) => {
+        const screen = doc.screens.find((candidate) => candidate.id === screenId);
+        return screen ? screen.logic.hooks.flatMap((hook) => hookNames(screen, hook.id)) : [];
+      }),
+    );
+    files[where.component] = emitComponent(component, where, missing, layout, outer);
   }
 
   // Navigation.
