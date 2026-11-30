@@ -167,7 +167,7 @@ export function hookOrderProblems(document: RnjbDocument): Problem[] {
   return problems;
 }
 
-/** The view model creates one `useForm`, for the screen's first form; the others are not wired. */
+/** The screen creates one `useForm`, for the screen's first form; the others are not wired. */
 export function extraFormProblems(document: RnjbDocument): Problem[] {
   const seen = new Set<string>();
   return document.forms.flatMap((form): Problem[] => {

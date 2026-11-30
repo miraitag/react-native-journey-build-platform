@@ -355,7 +355,7 @@ function HookRail({
   );
 }
 
-/** The line the exporter writes for this hook in the screen's view model. */
+/** The line the exporter writes for this hook in the screen. */
 function generatedLine(hook: HookUsage, variable: string | undefined, screen: Screen): string {
   if (isEffectUsage(hook)) {
     const variables = hookVariables(screen);

@@ -20,7 +20,7 @@ const screen = {
 } as unknown as Screen;
 
 describe('hook lines', () => {
-  it('finds each hook where the view model declares it, repeated effects included', () => {
+  it('finds each hook where the screen declares it, repeated effects included', () => {
     const viewModel = [
       "import { useEffect, useState } from 'react';",
       'export function useInicioScreenViewModel() {',
