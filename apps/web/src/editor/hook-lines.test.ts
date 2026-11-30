@@ -58,4 +58,21 @@ describe('hook lines', () => {
     ].join('\n');
     expect(hookUses(code, screen).get('s')).toBe(1);
   });
+
+  it('hookUses ignores a return ( in a block above the screen function', () => {
+    const code = [
+      'function Helper() {',
+      '  return (',
+      '    <Text>{count}</Text>',
+      '  );',
+      '}',
+      'export function InicioScreen() {',
+      '  const [count, setCount] = useState(0);',
+      '  return (',
+      '    <Chip label={count} />',
+      '  );',
+      '}',
+    ].join('\n');
+    expect(hookUses(code, screen).get('s')).toBe(1);
+  });
 });
