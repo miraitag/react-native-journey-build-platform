@@ -153,6 +153,47 @@ describe('parseProject', () => {
     expect(project.connections[0]?.triggerNodeId).toBeDefined();
   });
 
+  it('reads a handler the screen destructures from its view model as a handler binding', () => {
+    const submit = {
+      ...doc,
+      screens: doc.screens.map((screen) =>
+        screen.name === 'Detalle'
+          ? {
+              ...screen,
+              nodes: Object.fromEntries(
+                Object.entries(screen.nodes).map(([id, node]) => [
+                  id,
+                  node.kind === 'component' && id.endsWith('-c')
+                    ? {
+                        ...node,
+                        props: {
+                          ...node.props,
+                          onPress: {
+                            type: 'binding' as const,
+                            source: 'handler' as const,
+                            path: 'submit',
+                          },
+                        },
+                      }
+                    : node,
+                ]),
+              ),
+            }
+          : screen,
+      ),
+    };
+    const parsed = parseProject(emitProject(submit, defaultProfile).files, defaultProfile).project;
+    const detalle = parsed.screens.find((screen) => screen.name === 'Detalle');
+    const child = Object.values(detalle?.nodes ?? {}).find(
+      (node) => node.kind === 'component' && node.props.onPress,
+    );
+    expect(child?.kind === 'component' && child.props.onPress).toEqual({
+      type: 'binding',
+      source: 'handler',
+      path: 'submit',
+    });
+  });
+
   it('emitting the parsed project again gives the same files (round trip)', () => {
     const again = emitProject(
       {

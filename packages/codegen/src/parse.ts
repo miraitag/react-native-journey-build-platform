@@ -116,7 +116,8 @@ const textValue = (value: PropValue): PropValue | undefined =>
     ? value
     : undefined;
 
-function propValue(expr: ts.Expression): PropValue {
+/** `handlers`: names the screen reads as actions (view model destructure and `goTo` functions). */
+function propValue(expr: ts.Expression, handlers: ReadonlySet<string>): PropValue {
   const value = literal(expr);
   if (value !== undefined) return { type: 'literal', value };
   // `form.watch('email')`: the value of a form field, as the exporter writes it.
@@ -131,8 +132,7 @@ function propValue(expr: ts.Expression): PropValue {
       source: 'form',
       path: (expr.arguments[0] as ts.StringLiteralLike).text,
     };
-  // shortcut: a bare `goTo…`/`on…` identifier is an action; others stay code. Upgrade by reading the view model destructure.
-  if (ts.isIdentifier(expr) && /^(goTo|on)[A-Z]/.test(expr.text))
+  if (ts.isIdentifier(expr) && handlers.has(expr.text))
     return { type: 'binding', source: 'handler', path: expr.text };
   const path = chain(expr);
   if (path && path.length >= 2) {
@@ -220,6 +220,24 @@ function parseScreenNodes(
     if (bindings && ts.isNamedImports(bindings))
       for (const element of bindings.elements) packages.set(element.name.text, from);
   }
+
+  const handlers = new Set<string>();
+  const visitHandlers = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      if (ts.isIdentifier(node.name) && /^goTo[A-Z]/.test(node.name.text))
+        handlers.add(node.name.text);
+      if (
+        ts.isObjectBindingPattern(node.name) &&
+        ts.isCallExpression(node.initializer) &&
+        /^use\w+ScreenViewModel$/.test(node.initializer.expression.getText())
+      )
+        for (const element of node.name.elements)
+          if (ts.isIdentifier(element.name) && element.name.text !== 'uiState')
+            handlers.add(element.name.text);
+    }
+    ts.forEachChild(node, visitHandlers);
+  };
+  visitHandlers(file);
 
   // `const styles = StyleSheet.create({ key: { ... } })`: the styles nodes point at.
   const sheet = new Map<string, ts.ObjectLiteralExpression>();
@@ -313,7 +331,7 @@ function parseScreenNodes(
           if (child?.kind === 'component')
             child.slot = { prop: name, ...(body === inner ? {} : { component: true as const }) };
           slotted.push(childId);
-        } else props[name] = propValue(init.expression);
+        } else props[name] = propValue(init.expression, handlers);
       }
     }
     const children: string[] = [...slotted];
@@ -329,7 +347,7 @@ function parseScreenNodes(
           ? ts.isJsxText(only)
             ? ({ type: 'literal', value: jsxText(only) } as const)
             : ts.isJsxExpression(only) && only.expression
-              ? textValue(propValue(only.expression))
+              ? textValue(propValue(only.expression, handlers))
               : undefined
           : undefined;
       // `<Text>Hola</Text>` keeps its text as the `children` prop, as the editor shows it.
