@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyCommand, type CommandContext } from './commands.ts';
+import { applyCommand, setString, type CommandContext } from './commands.ts';
 import type { DocumentNode, RnjbDocument, Screen } from './entities.ts';
 import {
   duplicateNodes,
@@ -76,6 +76,38 @@ describe('fragment commands', () => {
     const children = next.nodes.root?.children ?? [];
     expect(children).toHaveLength(5);
     expect([children[0], children[2], children[3]]).toEqual(['a', 'b', 'c']);
+  });
+
+  it('a duplicated text gets a key of its own: editing the copy leaves the original', () => {
+    const labelled: RnjbDocument = {
+      ...document,
+      screens: [
+        {
+          ...screen,
+          nodes: {
+            ...screen.nodes,
+            b: {
+              ...(node('b') as Extract<DocumentNode, { kind: 'component' }>),
+              props: { label: { type: 'string', key: 'home.title' } },
+            },
+          },
+        },
+      ],
+    };
+    const done = applyCommand(labelled, duplicateNodes('s', ['b']), context).document;
+    const root = done.screens[0]?.nodes.root;
+    const copyId = root?.children[root.children.indexOf('b') + 1] as string;
+    const key = (id: string) => {
+      const found = done.screens[0]?.nodes[id];
+      const value = found?.kind === 'component' ? found.props.label : undefined;
+      return value?.type === 'string' ? value.key : undefined;
+    };
+    expect(key(copyId)).toBeDefined();
+    expect(key(copyId)).not.toBe('home.title');
+    expect(done.strings[key(copyId) as string]).toBe('Hola');
+    const edited = applyCommand(done, setString(key(copyId) as string, 'Adiós'), context).document;
+    expect(edited.strings['home.title']).toBe('Hola');
+    expect(edited.strings[key(copyId) as string]).toBe('Adiós');
   });
 
   it('wraps siblings in a container at the place of the first one', () => {
