@@ -144,6 +144,7 @@ describe('emitProject', () => {
               props: {
                 title: { type: 'string', key: 'title' },
                 onPress: { type: 'binding', source: 'handler', path: 'submit' },
+                label: { type: 'binding', source: 'form', path: 'email' },
               },
               spacing: { padding: { left: { type: 'literal', value: 8 } } },
             },
@@ -405,7 +406,22 @@ describe('navigation and actions', () => {
             },
           },
         },
-        ...doc0.screens.slice(1),
+        // The detail screen reads the route params, so it declares them.
+        ...doc0.screens.slice(1).map((other) => {
+          const node = other.nodes[other.rootId];
+          return params && node?.kind === 'component'
+            ? {
+                ...other,
+                nodes: {
+                  ...other.nodes,
+                  [other.rootId]: {
+                    ...node,
+                    props: { id: { type: 'binding', source: 'param', path: 'id' } },
+                  },
+                },
+              }
+            : other;
+        }),
       ],
     } as RnjbDocument;
     const out = emitProject(edited, defaultProfile).files;
@@ -432,6 +448,75 @@ describe('navigation and actions', () => {
     expect(screenFile).toContain('const goToDetalle = (nextParams: RouteProp<');
     expect(screenFile).toContain("navigation.navigate('Detalle', nextParams);");
     expect(detail).toContain('const { params: routeParams } = useRoute<');
+  });
+
+  it('declares navigation and the route params only when the screen reads them', () => {
+    const files = emitProject(doc, defaultProfile).files;
+    for (const [path, text] of Object.entries(files).filter(([p]) => p.endsWith('.screen.tsx'))) {
+      expect(text, path).not.toMatch(/useNavigation|const navigation|const goTo|useRoute|useForm/);
+    }
+    // The hook body calls `goToDetalle()`, so the screen declares it, and `navigation` with it.
+    const called = withPress('submit').screenFile;
+    expect(called).toContain('const goToDetalle = () => navigation.navigate');
+  });
+
+  it('keeps a handler path that is not an identifier out of the view model', () => {
+    const edited = {
+      ...doc,
+      screens: doc.screens.map((screen, index) => {
+        const root = screen.nodes[screen.rootId];
+        return index === 0 && root?.kind === 'component'
+          ? {
+              ...screen,
+              nodes: {
+                ...screen.nodes,
+                [screen.rootId]: {
+                  ...root,
+                  props: { onPress: { type: 'binding', source: 'handler', path: 'on-press' } },
+                },
+              },
+            }
+          : screen;
+      }),
+    } as RnjbDocument;
+    const { files, missing } = emitProject(edited, defaultProfile);
+    expect(missing).toEqual([{ kind: 'handler', screen: 'Inicio', name: 'on-press' }]);
+    expect(
+      Object.entries(files).find(([p]) => p.endsWith('inicio.view-model.ts'))?.[1],
+    ).not.toContain('on-press');
+  });
+
+  it('reads `handlers.load()` of an older journey as the action `load`', () => {
+    const first = doc.screens[0] as RnjbDocument['screens'][number];
+    const old = {
+      ...doc,
+      screens: [
+        {
+          ...first,
+          logic: {
+            blocks: [],
+            hooks: [
+              {
+                id: 'fx',
+                hook: 'useEffect',
+                library: 'react',
+                version: '*',
+                bindings: {},
+                dependencies: [],
+                body: { language: 'ts' as const, source: 'handlers.load();', imports: [] },
+              },
+            ],
+          },
+        },
+        ...doc.screens.slice(1),
+      ],
+    } as RnjbDocument;
+    const { files } = emitProject(old, defaultProfile);
+    const pick = (end: string) => Object.entries(files).find(([p]) => p.endsWith(end))?.[1] ?? '';
+    expect(pick('inicio.screen.tsx')).toContain('const { load } = useInicioScreenViewModel();');
+    expect(pick('inicio.screen.tsx')).toContain('    load();');
+    expect(pick('inicio.screen.tsx')).not.toContain('handlers');
+    expect(pick('inicio.view-model.ts')).toContain('const load = () => undefined;');
   });
 
   it('view model actions are returned one by one', () => {

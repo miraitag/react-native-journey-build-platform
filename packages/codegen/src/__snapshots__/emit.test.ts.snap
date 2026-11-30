@@ -13,7 +13,6 @@ blockExoticSubdeps=true
   "dependencies": {},
   "devDependencies": {},
   "peerDependencies": {
-    "@react-navigation/native": "*",
     "@react-navigation/native-stack": "*",
     "react": "*",
     "react-native": "*"
@@ -64,15 +63,10 @@ export function JourneyBasicoNavigator() {
 }
 ",
   "src/private/presentation/screens/detalle/detalle.screen.tsx": "import { useDetalleScreenViewModel } from './detalle.view-model';
-import { useNavigation } from '@react-navigation/native';
 import { StyleSheet, View } from 'react-native';
-import type { JourneyBasicoParams } from '../../navigation/journey-basico.navigator';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 export function DetalleScreen() {
   useDetalleScreenViewModel();
-  const navigation = useNavigation<NativeStackNavigationProp<JourneyBasicoParams>>();
-  const goToResultado = () => navigation.navigate('Resultado');
 
   return (
     <View style={styles.view} />
@@ -99,15 +93,10 @@ export function useDetalleScreenViewModel() {
 }
 ",
   "src/private/presentation/screens/inicio/inicio.screen.tsx": "import { useInicioScreenViewModel } from './inicio.view-model';
-import { useNavigation } from '@react-navigation/native';
 import { StyleSheet, View } from 'react-native';
-import type { JourneyBasicoParams } from '../../navigation/journey-basico.navigator';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 export function InicioScreen() {
   useInicioScreenViewModel();
-  const navigation = useNavigation<NativeStackNavigationProp<JourneyBasicoParams>>();
-  const goToDetalle = () => navigation.navigate('Detalle');
 
   return (
     <View style={styles.view} />

@@ -29,7 +29,7 @@ import type { Files } from './plan.ts';
  */
 
 export interface MissingCodec {
-  kind: 'component' | 'hook' | 'form';
+  kind: 'component' | 'hook' | 'form' | 'handler';
   screen: string;
   name: string;
 }
@@ -387,11 +387,11 @@ function usesFormRoot(screen: Screen): boolean {
 }
 
 /**
- * What the screen's JSX reads from its view model: binding roots (`uiState`, the actions it
- * binds), and any name the view model exposes
- * (a hook result such as `cartResult`) that an expression or a code node mentions.
+ * Which of `names` the screen's code reads: the ones its props bind (`uiState`, an action, the
+ * route params, the form) and the ones an expression, code node, hook or logic block mentions
+ * (a hook result such as `cartResult`, `navigation`).
  */
-function rootsUsed(screen: Screen, exposed: readonly string[]): string[] {
+function rootsUsed(screen: Screen, names: readonly string[]): Set<string> {
   const roots = new Set<string>();
   const code: string[] = [];
   for (const node of Object.values(screen.nodes)) {
@@ -402,20 +402,20 @@ function rootsUsed(screen: Screen, exposed: readonly string[]): string[] {
     for (const value of Object.values(node.props)) {
       if (value.type === 'binding') {
         if (value.source === 'uiState') roots.add('uiState');
-        else if (value.source === 'handler' && exposed.includes(value.path)) roots.add(value.path);
+        else if (value.source === 'param') roots.add('routeParams');
+        else if (value.source === 'form') roots.add('form');
+        else if (value.source === 'handler' && names.includes(value.path)) roots.add(value.path);
       } else if (value.type === 'expression') code.push(value.code);
     }
   }
-  // Hooks and logic blocks live in the screen too: they read the view model the same way.
+  // Hooks and logic blocks live in the screen too: they read these names the same way.
   for (const hook of screen.logic.hooks) code.push(...hookArguments(hook), hook.body?.source ?? '');
   for (const block of screen.logic.blocks) code.push(block.source);
   const text = code.join('\n');
   // Not after a dot: `route.params.count` does not read the hook result `count`.
-  for (const name of exposed)
+  for (const name of names)
     if (new RegExp(`(?<![\\w$.])${escapeRegExp(name)}\\b`).test(text)) roots.add(name);
-  // The form is built in the screen, never read from the view model.
-  roots.delete('form');
-  return [...roots].sort(byName);
+  return roots;
 }
 
 // ---------------------------------------------------------------------------
@@ -539,12 +539,54 @@ function goToOf(doc: RnjbDocument, screen: Screen, route: RouteInfo) {
     });
 }
 
+/**
+ * Older journeys read actions as `handlers.load()` in expressions, code and hooks; the screen
+ * reads them by name now. Returns the screen rewritten and the action names found.
+ */
+function withoutHandlersObject(screen: Screen): { screen: Screen; actions: string[] } {
+  const actions = new Set<string>();
+  const fix = (text: string) =>
+    text.replace(/\bhandlers\.(\w+)/g, (_, name: string) => {
+      actions.add(name);
+      return name;
+    });
+  const nodes = Object.fromEntries(
+    Object.entries(screen.nodes).map(([id, node]): [string, DocumentNode] => [
+      id,
+      node.kind === 'code'
+        ? { ...node, code: { ...node.code, source: fix(node.code.source) } }
+        : {
+            ...node,
+            props: Object.fromEntries(
+              Object.entries(node.props).map(([key, value]) => [
+                key,
+                value.type === 'expression' ? { ...value, code: fix(value.code) } : value,
+              ]),
+            ),
+          },
+    ]),
+  );
+  const hooks = screen.logic.hooks.map((hook) => ({
+    ...hook,
+    bindings: Object.fromEntries(
+      Object.entries(hook.bindings).map(([key, value]) => [key, fix(value)]),
+    ),
+    ...(hook.body ? { body: { ...hook.body, source: fix(hook.body.source) } } : {}),
+  }));
+  return { screen: { ...screen, nodes, logic: { ...screen.logic, hooks } }, actions: [...actions] };
+}
+
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
 function emitViewModel(
   doc: RnjbDocument,
   screen: Screen,
   paths: ScreenPaths,
   layout: Layout,
   route: RouteInfo,
+  missing: MissingCodec[],
+  /** Actions the screen's code calls without binding them to a prop. */
+  extraActions: readonly string[] = [],
   /** Filled with the names the view model returns, for the screen to read. */
   exposed: string[] = [],
 ): string {
@@ -554,9 +596,14 @@ function emitViewModel(
 
   imports.add('react', 'useState');
   imports.local(paths.uiState, `${routeName}UiState`, true);
-  const actions = handlerNames(screen).filter(
-    (name) => !goTo.some((entry) => entry.method === name),
-  );
+  const actions = [...new Set([...handlerNames(screen), ...extraActions])]
+    .sort()
+    .filter((name) => !goTo.some((entry) => entry.method === name))
+    .filter((name) => {
+      // A hand-edited path (`a.b`, `a-b`) cannot be a function name.
+      if (!IDENTIFIER.test(name)) missing.push({ kind: 'handler', screen: screen.name, name });
+      return IDENTIFIER.test(name);
+    });
   const returned = [...actions, 'uiState'].sort(byName);
   exposed.push(...returned);
   return `${imports.render()}export function use${routeName}ScreenViewModel() {
@@ -587,7 +634,7 @@ function emitScreen(
   const styles = new StyleSheetEntries();
   const form = doc.forms.find((candidate) => candidate.screenId === screen.id);
   imports.local(paths.viewModel, `use${pascal}ScreenViewModel`);
-  // Only the view model's form exists at runtime: its fields are the ones a control can bind.
+  // Only the screen's form exists at runtime: its fields are the ones a control can bind.
   const fields = new Map<string, BoundField>();
   for (const field of form?.fields ?? []) {
     const node = field.nodeId === undefined ? undefined : screen.nodes[field.nodeId];
@@ -601,37 +648,48 @@ function emitScreen(
     fields.set(node.id, { field, binding: manifest?.formBinding });
   }
   const body = emitNode(screen, screen.rootId, imports, styles, missing, 2, fields);
-  const roots = rootsUsed(screen, exposed);
+  const goTo = goToOf(doc, screen, route);
+  // The locals a screen declares only when something reads them (unused locals fail lint).
+  const used = rootsUsed(screen, [
+    ...exposed,
+    ...goTo.map((entry) => entry.method),
+    'routeParams',
+    'navigation',
+    'form',
+  ]);
+  const roots = exposed.filter((name) => used.has(name));
   // A prop bound to a field of a form the screen no longer has would read an undefined `form`.
   if (!form && (fields.size > 0 || usesFormRoot(screen)))
     missing.push({ kind: 'form', screen: screen.name, name: 'form.watch' });
   const setupLines: string[] = [];
   const routeName = route.routes.get(screen.id) as string;
-  const goTo = goToOf(doc, screen, route);
-  if (goTo.length > 0 || route.withParams.has(screen.id))
-    imports.local(paths.navigator, route.paramsType, true);
-  if (goTo.length > 0) {
+  const goToUsed = goTo.filter((entry) => used.has(entry.method));
+  const withNavigation = goToUsed.length > 0 || (goTo.length > 0 && used.has('navigation'));
+  const withRoute = route.withParams.has(screen.id) && used.has('routeParams');
+  if (withNavigation || withRoute) imports.local(paths.navigator, route.paramsType, true);
+  if (withNavigation) {
     imports.add('@react-navigation/native', 'useNavigation');
     imports.addType('@react-navigation/native-stack', 'NativeStackNavigationProp');
     setupLines.push(
       `  const navigation = useNavigation<NativeStackNavigationProp<${route.paramsType}>>();`,
     );
   }
-  if (route.withParams.has(screen.id)) {
+  if (withRoute) {
     imports.add('@react-navigation/native', 'useRoute');
     imports.addType('@react-navigation/native', 'RouteProp');
     setupLines.push(
       `  const { params: routeParams } = useRoute<RouteProp<${route.paramsType}, ${q(routeName)}>>();`,
     );
   }
-  if (goTo.some((entry) => entry.params)) imports.addType('@react-navigation/native', 'RouteProp');
-  for (const entry of goTo)
+  if (goToUsed.some((entry) => entry.params))
+    imports.addType('@react-navigation/native', 'RouteProp');
+  for (const entry of goToUsed)
     setupLines.push(
       entry.params
         ? `  const ${entry.method} = (nextParams: RouteProp<${route.paramsType}, ${q(entry.target)}>['params']) =>\n    navigation.navigate(${q(entry.target)}, nextParams);`
         : `  const ${entry.method} = () => navigation.navigate(${q(entry.target)});`,
     );
-  if (form) {
+  if (form && (used.has('form') || fields.size > 0)) {
     const camel = toCamelCase(slugOf(form.name));
     const fieldsType = `${formNameOf(form.name)}FormFields`;
     imports.add('react-hook-form', 'useForm');
@@ -649,7 +707,7 @@ function emitScreen(
       `  });`,
     );
   }
-  const variables = hookVariables(screen);
+  const variables = hookVariables(screen, [...exposed, ...goTo.map((entry) => entry.method)]);
   for (const hook of screen.logic.hooks) {
     if (!hook.hook || !hook.library) {
       missing.push({ kind: 'hook', screen: screen.name, name: hook.hook || hook.id });
@@ -940,7 +998,8 @@ export function emitProject(
       `import type * as yup from 'yup';\n\n/** Types a schema with its form fields model (schemas rule). */\nexport const createYupSchema = <T extends object>(schema: yup.ObjectSchema<T>) => schema;\n`;
   }
   const screenFiles: EmitResult['screenFiles'] = {};
-  for (const screen of doc.screens) {
+  for (const original of doc.screens) {
+    const { screen, actions } = withoutHandlersObject(original);
     const slug = slugs.get(screen.id) as string;
     const pascal = toPascalCase(slug);
     const paths = screenPaths(slug);
@@ -950,7 +1009,16 @@ export function emitProject(
       uiState: paths.uiState,
     };
     const exposed: string[] = [];
-    files[paths.viewModel] = emitViewModel(doc, screen, paths, layout, route, exposed);
+    files[paths.viewModel] = emitViewModel(
+      doc,
+      screen,
+      paths,
+      layout,
+      route,
+      missing,
+      actions,
+      exposed,
+    );
     files[paths.screen] = emitScreen(
       doc,
       screen,
