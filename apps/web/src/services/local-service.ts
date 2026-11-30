@@ -197,6 +197,7 @@ class LocalServiceClient {
     this.request<{
       files: Record<string, string>;
       screenFiles: Record<string, { screen: string; viewModel: string; uiState: string }>;
+      componentFiles: Record<string, { component: string; props: string }>;
     }>('POST', '/v1/export/preview', { document });
 
   planExport = (document: RnjbDocument, target: string, scope: ExportScope) =>

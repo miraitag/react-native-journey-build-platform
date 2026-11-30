@@ -2,8 +2,11 @@ import {
   applyBasicJourney,
   createDocument,
   type CommandContext,
+  type ComponentNode,
+  type JourneyComponent,
   type PropValue,
   type RnjbDocument,
+  type Screen,
 } from '@rnjb/core';
 import type { LibraryPack } from '@rnjb/pack-schema';
 import { defaultProfile } from '@rnjb/profiles';
@@ -525,6 +528,179 @@ describe('navigation and actions', () => {
     expect(viewModel).toMatch(/return \{[^}]*\bonConfirm\b[^}]*\}/);
     expect(screenFile).toMatch(/const \{[^}]*\bonConfirm\b[^}]*\} = useInicioScreenViewModel\(\);/);
     expect(screenFile).toContain('onPress={onConfirm}');
+  });
+});
+
+describe('journey components', () => {
+  const view = (id: string, extra: Partial<ComponentNode> = {}): ComponentNode => ({
+    id,
+    kind: 'component',
+    ref: { package: 'react-native', component: 'View', version: '*' },
+    props: {},
+    children: [],
+    layout: {},
+    spacing: {},
+    ...extra,
+  });
+  const text = (id: string, props: ComponentNode['props']): ComponentNode =>
+    view(id, { ref: { package: 'react-native', component: 'Text', version: '*' }, props });
+  const lit = (value: string) => ({ type: 'literal' as const, value });
+
+  const withComponent = (instances: string[], extra: Partial<JourneyComponent> = {}) => {
+    const [first, second] = doc.screens;
+    if (!first || !second) throw new Error('expected screens');
+    const screenWith = (screen: Screen, instance: ComponentNode | undefined): Screen =>
+      instance
+        ? {
+            ...screen,
+            nodes: {
+              ...screen.nodes,
+              [instance.id]: instance,
+              [screen.rootId]: {
+                ...(screen.nodes[screen.rootId] as ComponentNode),
+                children: [instance.id],
+              },
+            },
+          }
+        : screen;
+    const instance = (id: string, props: ComponentNode['props']) =>
+      view(id, { instanceOf: 'c1', props });
+    const result: RnjbDocument = {
+      ...doc,
+      screens: [
+        screenWith(
+          first,
+          instances.includes('a')
+            ? instance('ia', {
+                title: lit('Hola'),
+                onPress: { type: 'binding', source: 'handler', path: 'goToDetalle' },
+              })
+            : undefined,
+        ),
+        screenWith(
+          second,
+          instances.includes('b') ? instance('ib', { title: lit('Otro') }) : undefined,
+        ),
+        ...doc.screens.slice(2),
+      ],
+      components: [
+        {
+          id: 'c1',
+          name: 'OfferCard',
+          rootId: 'r',
+          nodes: {
+            r: view('r', { children: ['t'] }),
+            t: text('t', {
+              children: { type: 'binding', source: 'prop', path: 'title' },
+              onPress: { type: 'binding', source: 'prop', path: 'onPress' },
+            }),
+          },
+          logic: {
+            hooks: [
+              {
+                id: 'h',
+                hook: 'useState',
+                name: 'open',
+                library: 'react',
+                version: '*',
+                bindings: { initial: 'false' },
+                dependencies: [],
+              },
+            ],
+            blocks: [],
+          },
+          props: [
+            { name: 'title', type: 'string' },
+            { name: 'onPress', type: 'function' },
+          ],
+          ...extra,
+        },
+      ],
+    };
+    return result;
+  };
+  const read = (files: Record<string, string>, path: string | undefined) =>
+    files[path as string] ?? '';
+
+  it('writes a component used by one screen next to that screen', () => {
+    const result = emitProject(withComponent(['a']), defaultProfile);
+    const where = result.componentFiles['c1'];
+    const first = withComponent(['a']).screens[0] as Screen;
+    expect(result.missing).toEqual([]);
+    expect(where?.component).toBe(
+      'src/private/presentation/screens/inicio/components/offer-card/offer-card.tsx',
+    );
+    expect(where?.props).toBe(
+      'src/private/presentation/screens/inicio/components/offer-card/offer-card.props.ts',
+    );
+    expect(read(result.files, where?.props)).toContain(
+      'export interface OfferCardProps {\n  title: string;\n  onPress: () => void;\n}',
+    );
+    const component = read(result.files, where?.component);
+    expect(component).toContain('export const OfferCard = ({ onPress, title }: OfferCardProps) =>');
+    expect(component).toContain('{title}');
+    const screenFile = read(result.files, result.screenFiles[first.id]?.screen);
+    expect(screenFile).toContain("import { OfferCard } from './components/offer-card/offer-card';");
+    expect(screenFile).toContain('<OfferCard onPress={goToDetalle} title="Hola" />');
+  });
+
+  it('a component used by two screens goes to the shared folder', () => {
+    const document = withComponent(['a', 'b']);
+    const result = emitProject(document, defaultProfile);
+    expect(result.componentFiles['c1']?.component).toBe(
+      'src/private/presentation/screens/components/offer-card/offer-card.tsx',
+    );
+    const second = document.screens[1] as Screen;
+    expect(read(result.files, result.screenFiles[second.id]?.screen)).toContain(
+      "from '../components/offer-card/offer-card'",
+    );
+  });
+
+  it('a component keeps its own hooks', () => {
+    const document = withComponent(['a']);
+    const result = emitProject(document, defaultProfile);
+    expect(read(result.files, result.componentFiles['c1']?.component)).toMatch(
+      /const \[open, setOpen\] = useState\(false\);[\s\S]*return \(/,
+    );
+    const first = document.screens[0] as Screen;
+    expect(read(result.files, result.screenFiles[first.id]?.screen)).not.toContain(
+      'useState(false)',
+    );
+  });
+
+  it('an instance without a value for a prop omits the attribute', () => {
+    const document = withComponent(['b']);
+    const result = emitProject(document, defaultProfile);
+    const second = document.screens[1] as Screen;
+    expect(read(result.files, result.screenFiles[second.id]?.screen)).toContain(
+      '<OfferCard title="Otro" />',
+    );
+  });
+
+  it('does not export a component without instances', () => {
+    const result = emitProject(withComponent([]), defaultProfile);
+    expect(result.componentFiles).toEqual({});
+    expect(Object.keys(result.files).some((path) => path.includes('offer-card'))).toBe(false);
+  });
+
+  it('lists a view-model binding found inside a component instead of emitting it', () => {
+    const document = withComponent(['a']);
+    const component = document.components?.[0] as JourneyComponent;
+    const broken: RnjbDocument = {
+      ...document,
+      components: [
+        {
+          ...component,
+          nodes: {
+            ...component.nodes,
+            t: text('t', { children: { type: 'binding', source: 'uiState', path: 'x' } }),
+          },
+        },
+      ],
+    };
+    expect(emitProject(broken, defaultProfile).missing).toEqual([
+      { kind: 'component', screen: 'OfferCard', name: 't' },
+    ]);
   });
 });
 

@@ -68,14 +68,15 @@ const generate = async (
   missing: MissingCodec[];
   profile: ProfilePack;
   screenFiles: EmitResult['screenFiles'];
+  componentFiles: EmitResult['componentFiles'];
 }> => {
   const profile = profileFor(document);
-  const { files, missing, screenFiles } = emitProject(document, profile, options);
+  const { files, missing, screenFiles, componentFiles } = emitProject(document, profile, options);
   const kept =
     scope === 'src'
       ? Object.fromEntries(Object.entries(files).filter(([path]) => path.startsWith('src/')))
       : files;
-  return { files: await format(kept, target), missing, profile, screenFiles };
+  return { files: await format(kept, target), missing, profile, screenFiles, componentFiles };
 };
 
 /**
@@ -85,9 +86,19 @@ const generate = async (
 export async function previewDocumentExport(
   document: RnjbDocument,
   options: EmitOptions = {},
-): Promise<{ files: Files; missing: MissingCodec[]; screenFiles: EmitResult['screenFiles'] }> {
-  const { files, missing, screenFiles } = await generate(document, 'project', undefined, options);
-  return { files, missing, screenFiles };
+): Promise<{
+  files: Files;
+  missing: MissingCodec[];
+  screenFiles: EmitResult['screenFiles'];
+  componentFiles: EmitResult['componentFiles'];
+}> {
+  const { files, missing, screenFiles, componentFiles } = await generate(
+    document,
+    'project',
+    undefined,
+    options,
+  );
+  return { files, missing, screenFiles, componentFiles };
 }
 
 async function git(cwd: string, args: string[]): Promise<string | undefined> {

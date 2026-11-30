@@ -3,6 +3,7 @@ import {
   hookDeclaration,
   hookArguments,
   hookVariables,
+  instancesOf,
   isEffectUsage,
   CONTENT_STYLE_KEYS,
   isScrollView,
@@ -13,6 +14,7 @@ import {
   type ComponentNode,
   type DocumentNode,
   type FormField,
+  type JourneyComponent,
   type PropValue,
   type RnjbDocument,
   type Screen,
@@ -40,6 +42,8 @@ export interface EmitResult {
   missing: MissingCodec[];
   /** Where each screen's code goes, by screen id: what the editor shows to say where a hook is. */
   screenFiles: Record<string, { screen: string; viewModel: string; uiState: string }>;
+  /** Where each used journey component's code goes, by component id. */
+  componentFiles: Record<string, { component: string; props: string }>;
 }
 
 /** Libraries the skills require as runtime `dependencies` when a form uses them (forms rule). */
@@ -92,6 +96,8 @@ interface Layout {
   values: string;
   /** Text keys that cannot nest (`a` and `a.b` both exist): they stay flat in `strings`. */
   flatStrings: ReadonlySet<string>;
+  /** The exported journey components by id: what an instance imports and which props it takes. */
+  components: ReadonlyMap<string, { name: string; file: string; props: ReadonlySet<string> }>;
 }
 
 /** The paths a screen's files live at, from the profile's folders and suffixes. */
@@ -125,6 +131,13 @@ class Imports {
   string(key: string): string {
     this.local(`${this.layout.values}/strings.ts`, 'strings');
     return this.layout.flatStrings.has(key) ? member('strings', key) : access('strings', key);
+  }
+
+  /** The exported component an instance points to, imported; `undefined` when it is not exported. */
+  component(id: string): { name: string; props: ReadonlySet<string> } | undefined {
+    const found = this.layout.components.get(id);
+    if (found) this.local(found.file, found.name);
+    return found;
   }
 
   tokens(): void {
@@ -215,6 +228,7 @@ const BINDING_ROOTS = {
 function childContent(value: PropValue, imports: Imports): string | undefined {
   if (value.type === 'string') return `{${imports.string(value.key)}}`;
   if (value.type === 'expression') return `{${value.code}}`;
+  if (value.type === 'binding' && value.source === 'prop') return `{${value.path}}`;
   if (value.type !== 'literal' || typeof value.value !== 'string') return undefined;
   const text = value.value;
   return /^[^\s{}<>&]([^{}<>&\n]*[^\s{}<>&])?$/.test(text) && !/\s{2}/.test(text)
@@ -239,7 +253,7 @@ function propOf(name: string, value: PropValue, imports: Imports): string {
       // react-hook-form exposes a field's value through `watch`, not as a property of the form.
       if (value.source === 'form') return `${name}={form.watch(${q(value.path)})}`;
       // A handler is a local `goTo` of the screen or an action it reads from the view model.
-      // A component prop is a local of the component function (Task 3 owns the rest).
+      // A component prop is a parameter of the component function.
       return value.source === 'handler' || value.source === 'prop'
         ? `${name}={${value.path}}`
         : `${name}={${access(BINDING_ROOTS[value.source], value.path)}}`;
@@ -318,6 +332,21 @@ function emitNode(
   if (node.kind === 'code') {
     for (const line of node.code.imports) imports.raw(line);
     return `${pad}{${node.code.source.trim()}}`;
+  }
+
+  if (node.instanceOf !== undefined) {
+    // shortcut: the instance's own layout and spacing are not written, a component takes no style.
+    const target = imports.component(node.instanceOf);
+    if (!target) {
+      missing.push({ kind: 'component', screen: screen.name, name: node.name ?? node.id });
+      return '';
+    }
+    const attrs = Object.entries(node.props)
+      .filter(([name]) => target.props.has(name))
+      .map(([name, value]): [string, string] => [name, propOf(name, value, imports)])
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([, attr]) => attr);
+    return `${pad}<${[target.name, ...attrs].join(' ')} />`;
   }
 
   const { component, package: pkg } = node.ref;
@@ -620,6 +649,47 @@ function emitUiState(screen: Screen, pascal: string): string {
   return `export type ${pascal}UiStatus = ${names.map(q).join(' | ')};\n\nexport interface ${pascal}UiState {\n  status: ${pascal}UiStatus;\n}\n`;
 }
 
+/** The lines of a screen's or component's hooks and its logic blocks, and the imports they need. */
+function emitLogic(
+  owner: Pick<Screen, 'logic' | 'name'>,
+  imports: Imports,
+  missing: MissingCodec[],
+  reserved: readonly string[],
+): { hooks: string[]; blocks: string[] } {
+  const hooks: string[] = [];
+  const variables = hookVariables(owner, reserved);
+  for (const hook of owner.logic.hooks) {
+    if (!hook.hook || !hook.library) {
+      missing.push({ kind: 'hook', screen: owner.name, name: hook.hook || hook.id });
+      continue;
+    }
+    imports.add(hook.library, hook.hook);
+    if (isEffectUsage(hook)) {
+      if (hook.body) blockImports(imports, hook.body);
+      const deps = hook.dependencies
+        .map((id) => variables.get(id))
+        .filter((name) => name !== undefined);
+      const lines = (hook.body?.source ?? '')
+        .split('\n')
+        .filter((line) => line.trim() !== '')
+        .map((line) => `    ${line}`)
+        .join('\n');
+      hooks.push(
+        lines
+          ? `  ${hook.hook}(() => {\n${lines}\n  }, [${deps.join(', ')}]);`
+          : `  ${hook.hook}(() => {}, [${deps.join(', ')}]);`,
+      );
+    } else {
+      hooks.push(`  ${hookDeclaration(hook, variables.get(hook.id) as string)}`);
+    }
+  }
+  const blocks = owner.logic.blocks.map((block) => {
+    blockImports(imports, block);
+    return block.source;
+  });
+  return { hooks, blocks };
+}
+
 function emitScreen(
   doc: RnjbDocument,
   screen: Screen,
@@ -708,36 +778,12 @@ function emitScreen(
       `  });`,
     );
   }
-  const variables = hookVariables(screen, [...exposed, ...goTo.map((entry) => entry.method)]);
-  for (const hook of screen.logic.hooks) {
-    if (!hook.hook || !hook.library) {
-      missing.push({ kind: 'hook', screen: screen.name, name: hook.hook || hook.id });
-      continue;
-    }
-    imports.add(hook.library, hook.hook);
-    if (isEffectUsage(hook)) {
-      if (hook.body) blockImports(imports, hook.body);
-      const deps = hook.dependencies
-        .map((id) => variables.get(id))
-        .filter((name) => name !== undefined);
-      const lines = (hook.body?.source ?? '')
-        .split('\n')
-        .filter((line) => line.trim() !== '')
-        .map((line) => `    ${line}`)
-        .join('\n');
-      setupLines.push(
-        lines
-          ? `  ${hook.hook}(() => {\n${lines}\n  }, [${deps.join(', ')}]);`
-          : `  ${hook.hook}(() => {}, [${deps.join(', ')}]);`,
-      );
-    } else {
-      setupLines.push(`  ${hookDeclaration(hook, variables.get(hook.id) as string)}`);
-    }
-  }
-  const blocks = screen.logic.blocks.map((block) => {
-    blockImports(imports, block);
-    return block.source;
-  });
+  const logic = emitLogic(screen, imports, missing, [
+    ...exposed,
+    ...goTo.map((entry) => entry.method),
+  ]);
+  setupLines.push(...logic.hooks);
+  const blocks = logic.blocks;
   const viewModel =
     roots.length > 0
       ? `  const { ${roots.join(', ')} } = use${pascal}ScreenViewModel();`
@@ -756,6 +802,71 @@ ${viewModel}${setupLines.length > 0 ? `\n${setupLines.join('\n')}` : ''}
 ${body || '    <></>'}
   );
 }
+${sheet}`;
+}
+
+const TS_PROP_TYPES = {
+  string: 'string',
+  number: 'number',
+  boolean: 'boolean',
+  function: '() => void',
+  unknown: 'unknown',
+} as const;
+
+function emitComponentProps(component: JourneyComponent): string {
+  const body = component.props
+    .map((prop) => `  ${keyOf(prop.name)}: ${TS_PROP_TYPES[prop.type]};`)
+    .join('\n');
+  return `export interface ${component.name}Props {\n${body}\n}\n`;
+}
+
+/** A journey component's file: the same JSX, styles and logic as a screen, its props as parameters. */
+function emitComponent(
+  component: JourneyComponent,
+  files: { component: string; props: string },
+  missing: MissingCodec[],
+  layout: Layout,
+): string {
+  const owner: Screen = { ...component, states: [] };
+  const imports = new Imports(files.component, layout);
+  const styles = new StyleSheetEntries();
+  // A form or view-model binding has nothing to read inside a component: Task 2 turns them into props.
+  for (const node of Object.values(component.nodes))
+    if (
+      node.kind === 'component' &&
+      Object.values(node.props).some((v) => v.type === 'binding' && v.source !== 'prop')
+    )
+      missing.push({ kind: 'component', screen: component.name, name: node.name ?? node.id });
+  const body = emitNode(owner, owner.rootId, imports, styles, missing, 2);
+  const logic = emitLogic(
+    owner,
+    imports,
+    missing,
+    component.props.map((prop) => prop.name),
+  );
+  // Only the props the component reads are destructured (unused locals fail lint).
+  const names = component.props.map((prop) => prop.name);
+  const read = rootsUsed(owner, names);
+  for (const node of Object.values(component.nodes))
+    if (node.kind === 'component')
+      for (const value of Object.values(node.props))
+        if (value.type === 'binding' && value.source === 'prop') read.add(value.path);
+  const used = names.filter((name) => read.has(name)).sort(byName);
+  const typeName = `${component.name}Props`;
+  if (used.length > 0) imports.local(files.props, typeName, true);
+  if (styles.entries.length > 0) imports.add('react-native', 'StyleSheet');
+  const sheet =
+    styles.entries.length > 0
+      ? `\nconst styles = StyleSheet.create({\n${styles.entries
+          .map(({ key, body: entries }) => `  ${key}: { ${entries.join(', ')} },`)
+          .join('\n')}\n});\n`
+      : '';
+  const setup = logic.hooks.length > 0 ? `${logic.hooks.join('\n')}\n\n` : '';
+  return `${imports.render()}${logic.blocks.length > 0 ? `${logic.blocks.join('\n\n')}\n\n` : ''}export const ${component.name} = (${used.length > 0 ? `{ ${used.join(', ')} }: ${typeName}` : ''}) => {
+${setup}  return (
+${body || '    <></>'}
+  );
+};
 ${sheet}`;
 }
 
@@ -853,8 +964,46 @@ export function emitProject(
     };
   };
 
+  // Journey components: used by one screen they sit next to it, by several (or marked) they are shared.
+  const kebab = (name: string) => slugOf(name.replace(/([a-z0-9])([A-Z])/g, '$1-$2'));
+  const componentPaths = new Map<string, { component: string; props: string }>();
+  for (const component of doc.components ?? []) {
+    const users = new Set(instancesOf(doc, component.id).map(({ screenId }) => screenId));
+    if (users.size === 0) continue;
+    const [only] = [...users];
+    const dir =
+      component.shared || users.size > 1
+        ? `${folders.screens}/components`
+        : `${folders.screens}/${slugs.get(only as string)}/components`;
+    const file = kebab(component.name);
+    componentPaths.set(component.id, {
+      component: `${dir}/${file}/${file}.tsx`,
+      props: `${dir}/${file}/${file}${suffix.props ?? '.props.ts'}`,
+    });
+  }
+
   const { tree, flat } = stringsTree(doc.strings);
-  const layout: Layout = { values: folders.values as string, flatStrings: flat };
+  const layout: Layout = {
+    values: folders.values as string,
+    flatStrings: flat,
+    components: new Map(
+      (doc.components ?? []).flatMap((component) => {
+        const where = componentPaths.get(component.id);
+        return where
+          ? [
+              [
+                component.id,
+                {
+                  name: component.name,
+                  file: where.component,
+                  props: new Set(component.props.map((prop) => prop.name)),
+                },
+              ] as const,
+            ]
+          : [];
+      }),
+    ),
+  };
   files[`${folders.values}/strings.ts`] =
     `export const strings = {\n${renderTree(tree)}\n} as const;\n`.replace('{\n\n}', '{}');
 
@@ -1038,6 +1187,15 @@ export function emitProject(
     if (model) files[paths.formModel] = model;
   }
 
+  const componentFiles: EmitResult['componentFiles'] = {};
+  for (const component of doc.components ?? []) {
+    const where = componentPaths.get(component.id);
+    if (!where) continue;
+    componentFiles[component.id] = where;
+    files[where.props] = emitComponentProps(component);
+    files[where.component] = emitComponent(component, where, missing, layout);
+  }
+
   // Navigation.
   const typeOfRoute = (screenId: string): string => {
     const params = [...routeParamsOf(screenId)].sort((a, b) => byName(a.name, b.name));
@@ -1127,5 +1285,5 @@ ${doc.screens
   )}\n`;
   if (npmrc && npmrc.length > 0) files['.npmrc'] = `${npmrc.join('\n')}\n`;
 
-  return { files, missing, screenFiles };
+  return { files, missing, screenFiles, componentFiles };
 }
