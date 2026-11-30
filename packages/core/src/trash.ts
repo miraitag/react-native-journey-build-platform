@@ -9,6 +9,7 @@ import type {
   Screen,
 } from './entities.ts';
 import { RnjbError } from './errors.ts';
+import { ownerOf, type NodeOwner } from './components.ts';
 
 /** Trash (plan §18.4): deleted items keep a restorable copy until they expire. */
 
@@ -73,7 +74,7 @@ export function partitionExpired<T extends Pick<TrashBase, 'expiresAt'>>(
 /** Documents are plain JSON (§8), so a JSON round trip is a faithful deep copy. */
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-function subtreeIds(screen: Screen, nodeId: string): string[] {
+function subtreeIds(screen: NodeOwner, nodeId: string): string[] {
   const ids: string[] = [];
   const stack = [nodeId];
   while (stack.length > 0) {
@@ -92,7 +93,9 @@ export function captureNode(
   screenId: string,
   nodeId: string,
 ): NodeTrashPayload {
-  const screen = document.screens.find((candidate) => candidate.id === screenId);
+  const screen: NodeOwner | undefined =
+    document.screens.find((candidate) => candidate.id === screenId) ??
+    document.components?.find((candidate) => candidate.id === screenId);
   if (!screen) throw new RnjbError('RNJB-602', { screenId });
   if (!screen.nodes[nodeId]) throw new RnjbError('RNJB-601', { nodeId });
   if (screen.rootId === nodeId) throw new RnjbError('RNJB-604', { nodeId });
@@ -149,8 +152,7 @@ function restoreConnections(draft: Draft<RnjbDocument>, connections: Connection[
 export const restoreNode =
   (payload: NodeTrashPayload): Command =>
   (draft) => {
-    const screen = draft.screens.find((candidate) => candidate.id === payload.screenId);
-    if (!screen) throw new RnjbError('RNJB-602', { screenId: payload.screenId });
+    const screen = ownerOf(draft, payload.screenId);
     for (const id of Object.keys(payload.nodes)) {
       if (screen.nodes[id]) throw new RnjbError('RNJB-605', { id });
     }

@@ -1,4 +1,5 @@
 import {
+  extractFragment,
   instancesOf,
   type JourneyComponent,
   type RnjbDocument,
@@ -44,3 +45,20 @@ export const suggestedComponentName = (name: string): string => {
   const base = toPascalCase(name.replace(/[^A-Za-z0-9]+/g, '-'));
   return /^[A-Z]/.test(base) ? base : base ? `Component${base}` : 'Component';
 };
+
+/**
+ * What Delete removes: the top-most selected nodes of the screen or component, or, with none
+ * selected, the screen itself. A component frame is never deleted this way.
+ */
+export function deletionOf(
+  document: RnjbDocument,
+  screenId: string | undefined,
+  selection: readonly string[],
+): { screenId: string; nodeIds: string[]; screen: boolean } | undefined {
+  const owner = screenOrComponent(document, screenId);
+  if (!owner) return undefined;
+  const nodeIds = extractFragment(owner, selection)?.rootIds ?? [];
+  const isScreen = document.screens.some((screen) => screen.id === owner.id);
+  if (nodeIds.length === 0 && !isScreen) return undefined;
+  return { screenId: owner.id, nodeIds, screen: nodeIds.length === 0 };
+}

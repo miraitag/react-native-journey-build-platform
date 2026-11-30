@@ -1,12 +1,12 @@
 import { useEffect } from 'react';
 import { isTyping, onCanvas } from './focus.ts';
-import { extractFragment } from '@rnjb/core';
 import { useT } from './preferences.ts';
 import { useDialogs } from './dialogs-store.ts';
 import { HOME_TAB, canEdit, useTabs } from './tabs-store.ts';
 import { openFromDisk } from './open-document.ts';
 import { saveAs, saveFile } from './persistence.ts';
 import { trashNode, trashScreen } from './trash.ts';
+import { deletionOf } from '../editor/component-frames.ts';
 import {
   copySelection,
   cutSelection,
@@ -84,13 +84,14 @@ export function useGlobalShortcuts(): void {
         canEdit(active)
       ) {
         const { selectedScreenId } = active.view;
-        const screen = active.document?.screens.find((item) => item.id === selectedScreenId);
-        if (!screen) return;
+        const target =
+          active.document &&
+          deletionOf(active.document, selectedScreenId, selectionOf(active.view));
+        if (!target) return;
         event.preventDefault();
         // Only the top-most nodes: a selected child goes with its parent.
-        const nodes = extractFragment(screen, selectionOf(active.view))?.rootIds ?? [];
-        if (nodes.length === 0) void trashScreen(active.id, screen.id);
-        else for (const id of nodes) void trashNode(active.id, screen.id, id);
+        if (target.screen) void trashScreen(active.id, target.screenId);
+        else for (const id of target.nodeIds) void trashNode(active.id, target.screenId, id);
         return;
       }
       // Node and canvas shortcuts (§10.3), as in Figma, Adobe and Affinity. Without a selection

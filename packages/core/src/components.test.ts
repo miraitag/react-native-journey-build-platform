@@ -7,6 +7,7 @@ import {
   duplicateScreen,
   insertNode,
   moveScreenOnBoard,
+  removeNode,
   renameScreen,
   setConnectionTarget,
   setInitialScreen,
@@ -25,6 +26,7 @@ import {
   renameComponentProp,
   unexposeProp,
 } from './components.ts';
+import { captureNode, restoreNode } from './trash.ts';
 import { extractFragment, insertFragment } from './fragment.ts';
 import { resolveInsertion } from './nesting.ts';
 import type { ComponentNode, RnjbDocument } from './entities.ts';
@@ -447,5 +449,23 @@ describe('instances are leaves', () => {
     );
     // With the component present the same paste works.
     expect(() => applyCommand(doc, insertFragment('s1', 'sr', 0, fragment), cx)).not.toThrow();
+  });
+});
+
+describe('trash inside a component', () => {
+  const cx: CommandContext = {
+    ids: { next: () => 'gen' },
+    clock: { now: () => '2026-01-01T00:00:00.000Z' },
+  };
+
+  it('captures and restores a node of a component', () => {
+    const base = docWithComponent();
+    base.components![0]!.nodes = { r: view('r', { children: ['t'] }), t: view('t') };
+    const payload = captureNode(base, 'c1', 't');
+    expect(payload).toMatchObject({ screenId: 'c1', parentId: 'r', index: 0, nodeId: 't' });
+    const removed = applyCommand(base, removeNode('c1', 't'), cx).document;
+    expect(removed.components?.[0]?.nodes.t).toBeUndefined();
+    const back = applyCommand(removed, restoreNode(payload), cx).document;
+    expect(back.components?.[0]).toEqual(base.components?.[0]);
   });
 });
