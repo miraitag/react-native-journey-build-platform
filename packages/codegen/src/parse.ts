@@ -204,11 +204,22 @@ function screenJsx(file: ts.SourceFile): ts.Expression | undefined {
   return found;
 }
 
+/** Actions the view model declares: `const x = () =>`, or `x: () =>` inside the older `handlers`. */
+function actionsOf(text = ''): Set<string> {
+  return new Set(
+    [
+      ...text.matchAll(/\bconst (\w+) = \(/g),
+      ...text.matchAll(/^\s*['"]?([\w$]+)['"]?\s*:\s*\(/gm),
+    ].map((match) => match[1] as string),
+  );
+}
+
 function parseScreenNodes(
   screenId: string,
   file: ts.SourceFile,
   libraries: Record<string, string>,
   used: Record<string, string>,
+  actions: ReadonlySet<string>,
 ): { nodes: Record<string, DocumentNode>; rootId: string } {
   const packages = new Map<string, string>();
   for (const statement of file.statements) {
@@ -232,7 +243,7 @@ function parseScreenNodes(
         /^use\w+ScreenViewModel$/.test(node.initializer.expression.getText())
       )
         for (const element of node.name.elements)
-          if (ts.isIdentifier(element.name) && element.name.text !== 'uiState')
+          if (ts.isIdentifier(element.name) && actions.has(element.name.text))
             handlers.add(element.name.text);
     }
     ts.forEachChild(node, visitHandlers);
@@ -498,12 +509,14 @@ export function parseProject(
   for (const slug of slugs) {
     const dir = `${folders.screens}/${slug}`;
     const path = `${dir}/${slug}${suffix.screen}`;
+    const vmPath = `${dir}/${slug}${suffix.viewModel}`;
     handled.add(path);
     const { nodes, rootId } = parseScreenNodes(
       idOf(slug),
       source(path, files[path] as string),
       libraries,
       used,
+      actionsOf(files[vmPath]),
     );
 
     const uiStatePath = `${dir}/${slug}${suffix.uiState}`;
@@ -526,11 +539,17 @@ export function parseProject(
     }
 
     // Connections come from `goTo<Route>` handlers; the node bound to one triggers it.
-    const vmPath = `${dir}/${slug}${suffix.viewModel}`;
     if (files[vmPath] !== undefined) kept.add(vmPath);
     if (files[path] !== undefined) {
-      for (const [, route] of (files[path] as string).matchAll(/\bconst goTo(\w+)\s*=/g)) {
-        const target = byPascal.get(route as string);
+      // The screen declares them; exports from before that declared `goTo<Route>:` in the view model.
+      const routes = new Set(
+        [
+          ...(files[path] as string).matchAll(/\bconst goTo(\w+)\s*=/g),
+          ...(files[vmPath] ?? '').matchAll(/\bgoTo(\w+)\s*:/g),
+        ].map((match) => match[1] as string),
+      );
+      for (const route of routes) {
+        const target = byPascal.get(route);
         if (!target) continue;
         const trigger = Object.values(nodes).find(
           (node) =>
@@ -546,7 +565,7 @@ export function parseProject(
           id: `conn-${slug}-${target}`,
           fromScreenId: idOf(slug),
           toScreenId: idOf(target),
-          params: routeParams.get(route as string) ?? [],
+          params: routeParams.get(route) ?? [],
           ...(trigger ? { triggerNodeId: trigger.id } : {}),
         });
       }

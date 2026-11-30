@@ -64,12 +64,13 @@ const withLibrary = (doc: RnjbDocument): RnjbDocument => ({
         disabled: { type: 'binding' as const, source: 'uiState' as const, path: 'busy' },
         color: { type: 'token' as const, group: 'colors', name: 'primary-500' },
         font: { type: 'token' as const, group: 'typography.heading', name: 'fontSize' },
-        ...(screen.name === 'Inicio'
+        // Only a connection with a trigger is visible in the screen's code.
+        ...(screen.name === 'Inicio' || screen.name === 'Detalle'
           ? {
               onPress: {
                 type: 'binding' as const,
                 source: 'handler' as const,
-                path: 'goToDetalle',
+                path: screen.name === 'Inicio' ? 'goToDetalle' : 'goToResultado',
               },
             }
           : {}),
@@ -191,6 +192,71 @@ describe('parseProject', () => {
       type: 'binding',
       source: 'handler',
       path: 'submit',
+    });
+  });
+
+  describe('exports from before hooks moved into the screen', () => {
+    const pathOf = (suffix: string, name: string) =>
+      Object.keys(files).find((path) => path.endsWith(`${name}${suffix}`)) as string;
+    // The old shape: handlers, hook results and `form` all came from the view model.
+    const old = (screenName: string, vm: string, screenText: (text: string) => string) => ({
+      ...files,
+      [pathOf('.view-model.ts', screenName)]: vm,
+      [pathOf('.screen.tsx', screenName)]: screenText(
+        files[pathOf('.screen.tsx', screenName)] as string,
+      ),
+    });
+
+    it('recovers connections declared in the view model handlers', () => {
+      const legacy = old(
+        'inicio',
+        `export function useInicioScreenViewModel() {
+  const handlers = {
+    goToDetalle: () => navigation.navigate('Detalle'),
+  };
+  return { handlers };
+}
+`,
+        (text) =>
+          text
+            .replace(/^\s*const goToDetalle = .*$/m, '')
+            .replace(/const \{ [^}]* \} = use/, 'const { handlers, uiState } = use')
+            .replace('{goToDetalle}', '{handlers.goToDetalle}'),
+      );
+      const parsed = parseProject(legacy, defaultProfile).project;
+      const from = parsed.connections.filter((c) => c.fromScreenId === 'screen-inicio');
+      expect(from.map((c) => c.toScreenId)).toEqual(['screen-detalle']);
+      expect(from[0]?.triggerNodeId).toBeDefined();
+    });
+
+    it('does not read a destructured hook result as a handler', () => {
+      const legacy = old(
+        'detalle',
+        `export function useDetalleScreenViewModel() {
+  const [count] = useState(0);
+  const handlers = { load: () => undefined };
+  return { count, form, handlers, uiState };
+}
+`,
+        (text) =>
+          text
+            .replace(/const \{ [^}]* \} = use/, 'const { count, form, handlers, uiState } = use')
+            .replace(/label=\{[^}]*\}|label="ok"/, 'label={count}')
+            .replace('{goToResultado}', '{handlers.load}'),
+      );
+      const detalle = parseProject(legacy, defaultProfile).project.screens.find(
+        (screen) => screen.name === 'Detalle',
+      );
+      const props = Object.values(detalle?.nodes ?? {}).flatMap((node) =>
+        node.kind === 'component' ? [node.props] : [],
+      );
+      expect(props.some((p) => p.label?.type === 'binding')).toBe(false);
+      expect(props.find((p) => p.onPress)?.onPress).toEqual({
+        type: 'binding',
+        source: 'handler',
+        path: 'load',
+      });
+      expect(props.find((p) => p.label)?.label).toEqual({ type: 'expression', code: 'count' });
     });
   });
 
