@@ -38,6 +38,7 @@ import { MOD, useDialogs } from '../app/dialogs-store.ts';
 import { isTyping, onCanvas } from '../app/focus.ts';
 import { useDevices, osVersionOf } from '../services/device-store.ts';
 import { useLibraries } from '../services/library-store.ts';
+import { asScreen, usedComponents } from './component-frames.ts';
 import { useSimulatedErrors } from './simulated-errors-store.ts';
 import { withSimulatedErrors } from './simulate-errors.ts';
 import { deviceView, pickChromeStyle, type ChromeStyle, type DeviceView } from './chrome-style.ts';
@@ -169,8 +170,16 @@ export function Board({
   const size = useMemo<FrameSize>(() => ({ width, height }), [width, height]);
   const sizeRef = useRef(size);
 
-  const frames = document.screens.map((screen, index) => ({
+  // Components with instances come after the screens, each in a frame of its own.
+  const frames = [
+    ...document.screens.map((screen) => ({ screen, uses: undefined as number | undefined })),
+    ...usedComponents(document).map(({ component, uses }) => ({
+      screen: asScreen(component),
+      uses,
+    })),
+  ].map(({ screen, uses }, index) => ({
     screen,
+    uses,
     ...positionOf(document, screen, index, size),
   }));
   const framesRef = useRef(frames);
@@ -667,7 +676,7 @@ export function Board({
               dragRef={linkDragRef}
             />
           )}
-          {frames.map(({ screen, x, y }) =>
+          {frames.map(({ screen, uses, x, y }) =>
             visible.has(screen.id) && (!(focus || prototype) || screen.id === selectedScreenId) ? (
               <Frame
                 key={screen.id}
@@ -681,6 +690,7 @@ export function Board({
                 )}
                 x={x}
                 y={y}
+                uses={uses}
                 size={size}
                 device={device}
                 view={view}
@@ -701,7 +711,8 @@ export function Board({
                 extraNodeIds={screen.id === selectedScreenId ? extraNodeIds : undefined}
                 onSelect={selectInBoard}
                 onFocusScreen={fitScreen}
-                onMove={prototype || !onMoveScreen ? undefined : moveScreen}
+                // shortcut: component frames are not draggable; add moveComponentOnBoard to core to drag them.
+                onMove={prototype || !onMoveScreen || uses !== undefined ? undefined : moveScreen}
                 onDrag={(drag) => linkDragRef.current?.(drag)}
                 onInsertComponent={editing(screen.id) ? onInsertComponent : undefined}
                 canInsertComponent={editing(screen.id) ? canInsertComponent : undefined}
@@ -893,6 +904,8 @@ export function Board({
 
 interface FrameProps {
   screen: Screen;
+  /** Instances of the component the frame shows; absent on a screen's frame. */
+  uses: number | undefined;
   x: number;
   y: number;
   size: FrameSize;
@@ -1132,6 +1145,7 @@ interface FrameDrag {
 
 function Frame({
   screen,
+  uses,
   x,
   y,
   size,
@@ -1238,7 +1252,11 @@ function Frame({
             selected ? 'text-accent-fg' : 'text-fg-muted hover:text-fg',
           )}
         >
-          <span className="truncate">{screen.name}</span>
+          <span className="truncate">
+            {uses === undefined
+              ? screen.name
+              : `◇ ${screen.name} · ${i18n.t(uses === 1 ? 'editor.components.usesOne' : 'editor.components.uses', { count: String(uses) })}`}
+          </span>
           {screen.logic.hooks.length > 0 && (
             <span
               title={screen.logic.hooks.map((hook) => hook.hook).join(', ')}
@@ -1301,6 +1319,7 @@ function Frame({
             selectedNodeId={selectedNodeId}
             extraNodeIds={extraNodeIds}
             onSelectNode={(nodeId, additive) => onSelect(screen.id, nodeId, additive)}
+            onOpenComponent={presenting ? undefined : (componentId) => onSelect(componentId)}
             onInsertComponent={onInsertComponent}
             canInsertComponent={canInsertComponent}
             onMoveNode={onMoveNode}

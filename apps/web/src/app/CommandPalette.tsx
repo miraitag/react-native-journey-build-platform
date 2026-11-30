@@ -17,6 +17,7 @@ import {
   Trash2,
   Undo2,
   FileDown,
+  Diamond,
 } from 'lucide-react';
 import { Kbd } from '@rnjb/ui';
 import { selectEntries, useService } from '../services/service-store.ts';
@@ -25,6 +26,12 @@ import { ALT, MOD, useDialogs } from './dialogs-store.ts';
 import { useOnboarding } from './onboarding.ts';
 import { HOME_TAB, canEdit, useTabs } from './tabs-store.ts';
 import { openFromDisk, openWorkspaceEntry } from './open-document.ts';
+import {
+  canCreateComponent,
+  canDetachInstance,
+  createComponentFromSelection,
+  detachSelection,
+} from '../editor/node-actions.ts';
 import { downloadDocument, saveAs, saveFile } from './persistence.ts';
 
 /** Cmd+K (§10.3): actions, open tabs and workspace documents in one list. */
@@ -115,6 +122,21 @@ export function CommandPalette() {
                 {i18n.t('palette.downloadRnjb')}
               </Item>
               <Item
+                icon={<Diamond size={14} />}
+                disabled={!canCreateComponent(active.id)}
+                onSelect={run(() => void createComponentFromSelection(active.id))}
+              >
+                {i18n.t('editor.components.create')}
+              </Item>
+              {canDetachInstance(active.id) && (
+                <Item
+                  icon={<Diamond size={14} />}
+                  onSelect={run(() => void detachSelection(active.id))}
+                >
+                  {i18n.t('editor.components.detach')}
+                </Item>
+              )}
+              <Item
                 icon={<Undo2 size={14} />}
                 shortcut={`${MOD} Z`}
                 onSelect={run(() => useTabs.getState().undo(active.id))}
@@ -196,16 +218,19 @@ function Item({
   children,
   onSelect,
   value,
+  disabled,
 }: {
   icon: ReactNode;
   shortcut?: string;
   children: ReactNode;
   onSelect: () => void;
   value?: string;
+  disabled?: boolean;
 }) {
   return (
     <Command.Item
       value={value}
+      disabled={disabled}
       onSelect={onSelect}
       className="flex h-8 cursor-default items-center gap-2.5 rounded-md px-2 text-sm data-[selected=true]:bg-hover"
     >

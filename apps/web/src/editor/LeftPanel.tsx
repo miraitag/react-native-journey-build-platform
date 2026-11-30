@@ -1153,9 +1153,15 @@ function LayerTree({
       >
         {rows.map(({ node, depth }) => {
           const selected = node.id === selectedNodeId || extraNodeIds?.includes(node.id) === true;
+          // An instance is a leaf ◇ row, named after itself or its component.
+          const instanceOf = node.kind === 'component' ? node.instanceOf : undefined;
           const name =
             node.kind === 'component'
-              ? (node.name ?? node.ref.component)
+              ? (node.name ??
+                (instanceOf
+                  ? document.components?.find((c) => c.id === instanceOf)?.name
+                  : undefined) ??
+                node.ref.component)
               : (node.name ?? codeLabel);
           const text = textPropOf(node, strings)?.text;
           const slot = node.kind === 'component' ? node.slot?.prop : undefined;
@@ -1275,6 +1281,7 @@ function LayerTree({
                     className="-ml-0.5 shrink-0 cursor-grab text-fg-subtle opacity-30 group-hover:opacity-100"
                   />
                 )}
+                {instanceOf && <KindMark kind="component" size={9} />}
                 <span className={cx('truncate', node.kind === 'code' && 'italic text-fg-muted')}>
                   {name}
                 </span>

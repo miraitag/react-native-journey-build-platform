@@ -259,6 +259,26 @@ export const en: Messages = {
       noSource: 'No source configured in Settings',
       needsService: 'Needs the local service.',
     },
+    components: {
+      uses: '{count} uses',
+      usesOne: '1 use',
+      actions: 'Component actions',
+      create: 'Create component',
+      createDescription:
+        'The selected nodes become a reusable component; an instance takes their place.',
+      name: 'Component name',
+      confirm: 'Create',
+      created: 'Component “{name}” created',
+      cannotCreate:
+        'Select nodes of the screen: the root or a selection containing instances cannot be used.',
+      detach: 'Detach from component',
+      detached: 'Instance detached from “{name}”',
+      propsOf: 'Props of {name}',
+      makeProp: 'Make component prop',
+      makePropDescription: 'The prop becomes a value given on each instance.',
+      propName: 'Prop name',
+      unexpose: 'Make fixed',
+    },
     nodes: {
       copied: 'Nodes copied: {count}',
     },

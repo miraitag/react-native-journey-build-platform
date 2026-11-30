@@ -23,6 +23,8 @@ import { closeTab, loadTab } from '../app/persistence.ts';
 import { reportError } from '../app/report-error.ts';
 import { canEdit, useTabs, type DocumentTab, type ViewState } from '../app/tabs-store.ts';
 import { Board } from './Board.tsx';
+import { ComponentDialog } from './ComponentDialog.tsx';
+import { screenOrComponent } from './component-frames.ts';
 import { Inspector } from './Inspector.tsx';
 import { LeftPanel } from './LeftPanel.tsx';
 import { ProblemsPanel } from './ProblemsPanel.tsx';
@@ -122,7 +124,7 @@ function LoadedEditor({ tab, document }: { tab: DocumentTab; document: RnjbDocum
 
   const { view } = tab;
   const editable = canEdit(tab);
-  const screen = document.screens.find((candidate) => candidate.id === view.selectedScreenId);
+  const screen = screenOrComponent(document, view.selectedScreenId);
   const node = view.selectedNodeId ? screen?.nodes[view.selectedNodeId] : undefined;
   const resolved = new Set(Object.keys(settings?.librarySources ?? {}));
   const problems = computeProblems(document, tab.issues, resolved, {
@@ -290,6 +292,7 @@ function LoadedEditor({ tab, document }: { tab: DocumentTab; document: RnjbDocum
   return (
     <div className="flex h-full min-h-0 flex-col">
       <TourWhenDue />
+      <ComponentDialog />
       <TopBar
         tab={tab}
         document={document}

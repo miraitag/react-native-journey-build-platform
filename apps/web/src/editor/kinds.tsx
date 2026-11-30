@@ -4,7 +4,7 @@ import { cx } from '@rnjb/ui';
  * What a piece of screen logic is. Each kind keeps one shape and one colour in every panel, so a
  * hook result in Layers looks like the same thing in Hooks and in Logic.
  */
-export type Kind = 'value' | 'effect' | 'form' | 'nav' | 'model' | 'code';
+export type Kind = 'value' | 'effect' | 'form' | 'nav' | 'model' | 'code' | 'component';
 
 export const KIND_TEXT: Record<Kind, string> = {
   value: 'text-kind-value',
@@ -13,9 +13,11 @@ export const KIND_TEXT: Record<Kind, string> = {
   nav: 'text-kind-nav',
   model: 'text-kind-model',
   code: 'text-kind-code',
+  // Same colour as the model: a component is a reusable shape, like data.
+  component: 'text-kind-model',
 };
 
-/** ● value · ◆ effect · ■ form · ▶ navigation · ▬ model · □ code. */
+/** ● value · ◆ effect · ■ form · ▶ navigation · ▬ model · □ code · ◇ component. */
 export function KindMark({
   kind,
   size = 8,
@@ -41,6 +43,15 @@ export function KindMark({
         fill="none"
         stroke="currentColor"
         strokeWidth="1.5"
+      />
+    ),
+    component: (
+      <path
+        d="M5 1 9 5 5 9 1 5Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
       />
     ),
   }[kind];

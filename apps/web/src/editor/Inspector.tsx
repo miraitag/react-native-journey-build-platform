@@ -6,6 +6,7 @@ import {
   Braces,
   Equal,
   Link2,
+  MoreHorizontal,
   Plus,
   Shapes,
   SwatchBook,
@@ -20,6 +21,7 @@ import {
   setConnectionParams,
   setConnectionTarget,
   parentNodeOf,
+  unexposeProp,
   setNodeSlot,
   usedSlots,
   isLayoutContainer,
@@ -27,6 +29,7 @@ import {
 import type {
   Command,
   ComponentNode,
+  ComponentProp,
   DocumentNode,
   PropValue,
   PropValueType,
@@ -61,7 +64,14 @@ import { parseSizeInput, sizeCommand, sizeText, type Axis } from './node-size.ts
 import { sizeTargetOf } from './resize.ts';
 import { formatParams, parseParams } from './nav-params.ts';
 import { CommitInput } from './CommitInput.tsx';
-import { PropsEditor } from './PropsEditor.tsx';
+import { PropsEditor, type PropExposure } from './PropsEditor.tsx';
+import { useComponentDialog } from './component-dialog.ts';
+import {
+  canCreateComponent,
+  canDetachInstance,
+  createComponentFromSelection,
+  detachSelection,
+} from './node-actions.ts';
 import { LayoutEditor } from './LayoutEditor.tsx';
 
 const VALUE_ICONS: Record<PropValueType, ReactNode> = {
@@ -301,9 +311,57 @@ export function Inspector({
     );
   }
 
+  // A component's frame is edited like a screen; only a screen can have components made from it.
+  const isScreen = document.screens.some((candidate) => candidate.id === screen.id);
+  const instanceOf =
+    node.kind === 'component' && node.instanceOf
+      ? document.components?.find((candidate) => candidate.id === node.instanceOf)
+      : undefined;
+  const exposure: PropExposure | undefined =
+    editable && !isScreen && node.kind === 'component'
+      ? {
+          onExpose: (propName) =>
+            useComponentDialog.getState().ask({
+              kind: 'expose',
+              tabId,
+              componentId: screen.id,
+              nodeId: node.id,
+              propName,
+              name: propName,
+            }),
+          onUnexpose: (name) => run(unexposeProp(screen.id, name)),
+        }
+      : undefined;
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="relative border-b border-line-subtle px-3 py-2.5 pr-11">
+        {editable && isScreen && node.id !== screen.rootId && (
+          <Menu>
+            <MenuTrigger asChild>
+              <IconButton
+                label={i18n.t('editor.components.actions')}
+                tooltipSide="left"
+                icon={<MoreHorizontal size={14} />}
+                className="absolute top-2 right-9"
+              />
+            </MenuTrigger>
+            <MenuContent align="end">
+              <MenuItem
+                disabled={!canCreateComponent(tabId)}
+                onSelect={() => createComponentFromSelection(tabId)}
+              >
+                {i18n.t('editor.components.create')}
+              </MenuItem>
+              <MenuItem
+                disabled={!canDetachInstance(tabId)}
+                onSelect={() => detachSelection(tabId)}
+              >
+                {i18n.t('editor.components.detach')}
+              </MenuItem>
+            </MenuContent>
+          </Menu>
+        )}
         {editable && node.id !== screen.rootId && (
           <IconButton
             label={i18n.t('editor.inspector.delete')}
@@ -360,6 +418,13 @@ export function Inspector({
             ) : (
               <PropsView
                 node={node}
+                fields={instanceOf?.props}
+                heading={
+                  instanceOf
+                    ? i18n.t('editor.components.propsOf', { name: instanceOf.name })
+                    : undefined
+                }
+                exposure={exposure}
                 sources={propSources(document, screen)}
                 screenId={screen.id}
                 strings={document.strings}
@@ -414,6 +479,9 @@ const Muted = ({ children }: { children: ReactNode }) => (
 
 function PropsView({
   node,
+  fields,
+  heading,
+  exposure,
   sources,
   screenId,
   strings,
@@ -421,6 +489,9 @@ function PropsView({
   onRun,
 }: {
   node: ComponentNode;
+  fields?: readonly ComponentProp[] | undefined;
+  heading?: string | undefined;
+  exposure?: PropExposure | undefined;
   sources: readonly PropSource[];
   screenId: string;
   strings: Record<string, string>;
@@ -430,17 +501,22 @@ function PropsView({
   const packs = useLibraries((state) => state.packs);
   const { pack, manifest } = manifestOf(packs, node.ref.package, node.ref.component) ?? {};
   return (
-    <PropsEditor
-      node={node}
-      sources={sources}
-      screenId={screenId}
-      manifest={manifest}
-      pack={pack}
-      strings={strings}
-      editable={editable}
-      onRun={onRun}
-      renderValue={(value) => <ValuePill value={value} strings={strings} />}
-    />
+    <>
+      {heading && <h3 className="pb-1 text-xs font-semibold">{heading}</h3>}
+      <PropsEditor
+        node={node}
+        fields={fields}
+        exposure={exposure}
+        sources={sources}
+        screenId={screenId}
+        manifest={manifest}
+        pack={pack}
+        strings={strings}
+        editable={editable}
+        onRun={onRun}
+        renderValue={(value) => <ValuePill value={value} strings={strings} />}
+      />
+    </>
   );
 }
 

@@ -1,6 +1,9 @@
 import { toast } from 'sonner';
 import {
+  createComponent,
+  detachInstance,
   duplicateNodes,
+  exposeProp,
   extractFragment,
   moveScreenOnBoard,
   unwrapNode,
@@ -16,6 +19,8 @@ import { canEdit, useTabs, type DocumentTab } from '../app/tabs-store.ts';
 import { useLibraries } from '../services/library-store.ts';
 import { moveNodeCommand, pasteCommand, wrapCommand } from './insert-component.ts';
 import { trashNode } from '../app/trash.ts';
+import { screenOrComponent, suggestedComponentName } from './component-frames.ts';
+import { useComponentDialog } from './component-dialog.ts';
 import { navigateSelection, selectionOf, type SelectionMove } from './selection.ts';
 
 export { selectionOf };
@@ -30,14 +35,14 @@ let clipboard: NodeFragment | undefined;
 
 function editing(tabId: string): { tab: DocumentTab; screen: Screen } | undefined {
   const tab = useTabs.getState().tabs.find((candidate) => candidate.id === tabId);
-  const screen = tab?.document?.screens.find((item) => item.id === tab.view.selectedScreenId);
+  const screen = tab?.document && screenOrComponent(tab.document, tab.view.selectedScreenId);
   return tab && screen && canEdit(tab) ? { tab, screen } : undefined;
 }
 
 /** Like `editing`, but read-only tabs can still move their selection. */
 function viewing(tabId: string): { tab: DocumentTab; screen: Screen } | undefined {
   const tab = useTabs.getState().tabs.find((candidate) => candidate.id === tabId);
-  const screen = tab?.document?.screens.find((item) => item.id === tab.view.selectedScreenId);
+  const screen = tab?.document && screenOrComponent(tab.document, tab.view.selectedScreenId);
   return tab && screen ? { tab, screen } : undefined;
 }
 
@@ -184,4 +189,104 @@ export function nudgeScreen(tabId: string, dx: number, dy: number): boolean {
   const position = current.tab.document?.board.positions[current.screen.id] ?? { x: 0, y: 0 };
   apply(tabId, moveScreenOnBoard(current.screen.id, { x: position.x + dx, y: position.y + dy }));
   return true;
+}
+
+/** What «Crear componente» would take: nodes of a screen, not its root, and no instance among them. */
+function creatable(tabId: string): { screenId: string; ids: string[]; name: string } | undefined {
+  const current = editing(tabId);
+  const ids = current ? selectionOf(current.tab.view) : [];
+  if (!current || ids.length === 0) return undefined;
+  const { screen } = current;
+  if (!current.tab.document?.screens.some((item) => item.id === screen.id)) return undefined;
+  if (ids.includes(screen.rootId)) return undefined;
+  const fragment = extractFragment(screen, ids);
+  if (
+    !fragment ||
+    Object.values(fragment.nodes).some((node) => node.kind === 'component' && node.instanceOf)
+  ) {
+    return undefined;
+  }
+  const first = screen.nodes[ids[0] as string];
+  const name = first?.kind === 'component' ? (first.name ?? first.ref.component) : '';
+  return { screenId: screen.id, ids, name: suggestedComponentName(name) };
+}
+
+export const canCreateComponent = (tabId: string): boolean => creatable(tabId) !== undefined;
+
+/** «Crear componente»: asks for the name, then `createComponent` turns the selection into one. */
+export function createComponentFromSelection(tabId: string): boolean {
+  const target = creatable(tabId);
+  if (!target) {
+    if (editing(tabId)) toast.error(currentTranslator().t('editor.components.cannotCreate'));
+    return false;
+  }
+  useComponentDialog.getState().ask({ kind: 'create', tabId, ...target });
+  return true;
+}
+
+/** Runs the confirmed dialog of `createComponentFromSelection`; `false` when it was refused. */
+export function confirmCreateComponent(
+  tabId: string,
+  screenId: string,
+  ids: string[],
+  name: string,
+): boolean {
+  try {
+    useTabs.getState().apply(
+      tabId,
+      createComponent(screenId, ids, name, (_componentId, instanceId) =>
+        select(tabId, [instanceId]),
+      ),
+    );
+  } catch (error) {
+    reportError(error);
+    return false;
+  }
+  toast.success(currentTranslator().t('editor.components.created', { name }));
+  return true;
+}
+
+/** The selected node when it is an instance of a component. */
+function selectedInstance(tabId: string) {
+  const current = editing(tabId);
+  const id = current?.tab.view.selectedNodeId;
+  const node = id ? current?.screen.nodes[id] : undefined;
+  return current && node?.kind === 'component' && node.instanceOf
+    ? { screenId: current.screen.id, node, document: current.tab.document }
+    : undefined;
+}
+
+export const canDetachInstance = (tabId: string): boolean => selectedInstance(tabId) !== undefined;
+
+/** «Separar del componente»: the instance becomes a copy of the component's nodes. */
+export function detachSelection(tabId: string): boolean {
+  const target = selectedInstance(tabId);
+  if (!target) return false;
+  const name = target.document?.components?.find((c) => c.id === target.node.instanceOf)?.name;
+  try {
+    useTabs.getState().apply(tabId, detachInstance(target.screenId, target.node.id));
+  } catch (error) {
+    reportError(error);
+    return true;
+  }
+  select(tabId, []);
+  toast.success(currentTranslator().t('editor.components.detached', { name: name ?? '' }));
+  return true;
+}
+
+/** Runs the confirmed dialog of «Hacer prop del componente». */
+export function confirmExposeProp(
+  tabId: string,
+  componentId: string,
+  nodeId: string,
+  propName: string,
+  name: string,
+): boolean {
+  try {
+    useTabs.getState().apply(tabId, exposeProp(componentId, nodeId, propName, name));
+    return true;
+  } catch (error) {
+    reportError(error);
+    return false;
+  }
 }

@@ -7,11 +7,13 @@ import {
   setString,
   type Command,
   type ComponentNode,
+  type ComponentProp,
   type PropValue,
   type PropValueType,
 } from '@rnjb/core';
 import type { ComponentManifest, LibraryPack } from '@rnjb/pack-schema';
 import {
+  Button,
   IconButton,
   Input,
   Menu,
@@ -30,8 +32,17 @@ import type { PropSource } from './prop-sources.ts';
 
 type PropManifest = ComponentManifest['props'][number];
 
+/** Inside a component: its node props can become props of the component, and back. */
+export interface PropExposure {
+  onExpose: (prop: string) => void;
+  onUnexpose: (name: string) => void;
+}
+
 interface PropsEditorProps {
   node: ComponentNode;
+  /** The props of the component an instance stands for: they replace the manifest's. */
+  fields?: readonly ComponentProp[] | undefined;
+  exposure?: PropExposure | undefined;
   /** Hook results and form fields of the screen a prop can be connected to. */
   sources?: readonly PropSource[] | undefined;
   screenId: string;
@@ -110,6 +121,8 @@ const FILTER_FROM = 12;
  */
 export function PropsEditor({
   node,
+  fields,
+  exposure,
   sources = [],
   screenId,
   manifest,
@@ -121,14 +134,37 @@ export function PropsEditor({
 }: PropsEditorProps) {
   const i18n = useT();
   const [query, setQuery] = useState('');
-  const byName = new Map(manifest?.props.map((prop) => [prop.name, prop]));
-  const all = orderPropNames(
-    [
-      ...new Set([...(manifest?.props.map((prop) => prop.name) ?? []), ...Object.keys(node.props)]),
-    ].filter((name) => name !== 'children' || node.props[name] !== undefined),
-    (name) => node.props[name] !== undefined,
-    (name) => byName.get(name)?.optional === false,
+  const byName = new Map<string, PropManifest>(
+    fields
+      ? fields.map((field) => [
+          field.name,
+          {
+            name: field.name,
+            type: field.type,
+            // An untyped prop starts as text, the usual case.
+            kind:
+              field.type === 'function'
+                ? 'unknown'
+                : field.type === 'unknown'
+                  ? 'string'
+                  : field.type,
+            optional: true,
+          } as PropManifest,
+        ])
+      : manifest?.props.map((prop) => [prop.name, prop]),
   );
+  const all = fields
+    ? fields.map((field) => field.name)
+    : orderPropNames(
+        [
+          ...new Set([
+            ...(manifest?.props.map((prop) => prop.name) ?? []),
+            ...Object.keys(node.props),
+          ]),
+        ].filter((name) => name !== 'children' || node.props[name] !== undefined),
+        (name) => node.props[name] !== undefined,
+        (name) => byName.get(name)?.optional === false,
+      );
   const needle = query.trim().toLowerCase();
   const names = needle ? all.filter((name) => name.toLowerCase().includes(needle)) : all;
 
@@ -176,7 +212,14 @@ export function PropsEditor({
           const prop = byName.get(name);
           const control = (() => {
             if (value === undefined) {
-              const initial = prop && defaultPropValue(prop, node.ref.component);
+              const initial =
+                prop &&
+                (fields
+                  ? defaultPropValue(
+                      { ...prop, default: prop.kind === 'string' ? '' : undefined },
+                      '',
+                    )
+                  : defaultPropValue(prop, node.ref.component));
               return editable && initial ? (
                 <IconButton
                   label={i18n.t('editor.inspector.setProp', { name })}
@@ -269,6 +312,24 @@ export function PropsEditor({
                   </>
                 );
               }
+              case 'binding':
+                if (value.source === 'prop' && exposure) {
+                  return (
+                    <span className="flex min-w-0 items-center gap-1">
+                      <span className="inline-flex h-6 min-w-0 items-center truncate rounded-sm bg-accent-subtle px-1.5 font-mono text-2xs text-accent-fg">
+                        {`{${value.path}}`}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => exposure.onUnexpose(value.path)}
+                      >
+                        {i18n.t('editor.components.unexpose')}
+                      </Button>
+                    </span>
+                  );
+                }
+                return renderValue(value);
               default:
                 return renderValue(value);
             }
@@ -281,7 +342,7 @@ export function PropsEditor({
               <dd className="min-w-0">{control}</dd>
               {editable && (
                 <span className="flex">
-                  {sources.length > 0 && (
+                  {(sources.length > 0 || exposure) && (
                     <Menu>
                       <MenuTrigger asChild>
                         <IconButton
@@ -290,6 +351,11 @@ export function PropsEditor({
                         />
                       </MenuTrigger>
                       <MenuContent align="end">
+                        {exposure && !(value?.type === 'binding' && value.source === 'prop') && (
+                          <MenuItem onSelect={() => exposure.onExpose(name)}>
+                            {i18n.t('editor.components.makeProp')}
+                          </MenuItem>
+                        )}
                         {sources.map((source) => (
                           <MenuItem key={source.label} onSelect={() => set(name, source.value)}>
                             {source.kind === 'hook' ? (

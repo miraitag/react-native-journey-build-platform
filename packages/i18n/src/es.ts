@@ -263,6 +263,26 @@ export const es = {
       noSource: 'Sin fuente configurada en Ajustes',
       needsService: 'Requiere el servicio local.',
     },
+    components: {
+      uses: '{count} usos',
+      usesOne: '1 uso',
+      actions: 'Acciones de componente',
+      create: 'Crear componente',
+      createDescription:
+        'Los nodos seleccionados pasan a ser un componente reutilizable; en su lugar queda una instancia.',
+      name: 'Nombre del componente',
+      confirm: 'Crear',
+      created: 'Componente «{name}» creado',
+      cannotCreate:
+        'Selecciona nodos de la pantalla: no se puede usar la raíz ni una selección con instancias.',
+      detach: 'Separar del componente',
+      detached: 'Instancia separada de «{name}»',
+      propsOf: 'Props de {name}',
+      makeProp: 'Hacer prop del componente',
+      makePropDescription: 'La prop pasa a ser un valor que se da en cada instancia.',
+      propName: 'Nombre de la prop',
+      unexpose: 'Dejar fija',
+    },
     nodes: {
       copied: 'Nodos copiados: {count}',
     },

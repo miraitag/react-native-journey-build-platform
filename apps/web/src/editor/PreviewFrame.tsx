@@ -70,6 +70,8 @@ interface PreviewFrameProps {
   strings: Record<string, string>;
   /** Components of the document, so instances show their content. */
   components: readonly JourneyComponent[];
+  /** Double click on an instance opens its component; absent while presenting. */
+  onOpenComponent?: ((componentId: string) => void) | undefined;
   /** Commits text typed on the canvas (double click); absent when the document is read-only. */
   onEditText: ((nodeId: string, prop: string, text: string) => void) | undefined;
   /** Commits a spacing value dragged on the canvas; absent when the document is read-only. */
@@ -199,6 +201,7 @@ export function PreviewFrame({
   strings,
   components,
   onEditText,
+  onOpenComponent,
   onSetSpacing,
   fold,
   fallback,
@@ -554,6 +557,12 @@ export function PreviewFrame({
                   onSelectNode(id, event.shiftKey);
                 }}
                 onDoubleClick={(event) => {
+                  const node = screen.nodes[id];
+                  if (node?.kind === 'component' && node.instanceOf && onOpenComponent) {
+                    event.stopPropagation();
+                    onOpenComponent(node.instanceOf);
+                    return;
+                  }
                   const area = event.currentTarget.parentElement?.getBoundingClientRect();
                   if (!onEditText || !area || area.width === 0) return;
                   event.stopPropagation();
