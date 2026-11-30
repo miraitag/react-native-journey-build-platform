@@ -164,20 +164,23 @@ export function buildScene(screen: Screen, options: SceneOptions = {}): Scene {
     resolve: (value) => resolveProp(value, options),
     chain: [],
   };
-  const stack: { frame: Frame; id: string; style?: Record<string, string | number> }[] = [
-    { frame: top, id: screen.rootId },
-  ];
+  const stack: { frame: Frame; id: string }[] = [{ frame: top, id: screen.rootId }];
   while (stack.length > 0) {
-    const { frame, id, style } = stack.pop() as (typeof stack)[number];
+    const { frame, id } = stack.pop() as (typeof stack)[number];
     const node = frame.nodes[id];
     const outId = frame.out(id);
     if (!node || nodes[outId]) continue;
     const component = componentOf(frame, node);
     if (node.kind === 'component' && node.instanceOf !== undefined) {
       if (!component) continue;
+      // The instance's own layout and spacing are an outer box (as the wrapping View in the
+      // export), drawn only when set; the component root keeps its own style inside.
+      const outer = styleOf(node.layout, node.spacing, options.tokens);
+      const wrapped = Object.keys(outer).length > 0;
+      const rootOut = wrapped ? `${outId}/${component.rootId}` : outId;
       const inner: Frame = {
         nodes: component.nodes,
-        out: (child) => (child === component.rootId ? outId : `${outId}/${child}`),
+        out: (child) => (child === component.rootId ? rootOut : `${outId}/${child}`),
         resolve: (value) => {
           if (value.type !== 'binding' || value.source !== 'prop')
             return resolveProp(value, options);
@@ -187,12 +190,19 @@ export function buildScene(screen: Screen, options: SceneOptions = {}): Scene {
         select: frame.select ?? outId,
         chain: [...frame.chain, component.id],
       };
-      // The instance's own layout and spacing replace the component root's, as in the export.
-      stack.push({
-        frame: inner,
-        id: component.rootId,
-        style: styleOf(node.layout, node.spacing, options.tokens),
-      });
+      if (wrapped) {
+        nodes[outId] = {
+          id: outId,
+          kind: 'component',
+          label: node.name ?? component.name,
+          ref: { package: 'react-native', component: 'View' },
+          props: {},
+          style: outer,
+          children: [rootOut],
+          ...(frame.select !== undefined ? { selectId: frame.select } : {}),
+        };
+      }
+      stack.push({ frame: inner, id: component.rootId });
       continue;
     }
     let entry: SceneNode;
@@ -207,7 +217,7 @@ export function buildScene(screen: Screen, options: SceneOptions = {}): Scene {
         label: node.name ?? node.ref.component,
         ref: { package: node.ref.package, component: node.ref.component },
         props,
-        style: style ?? styleOf(node.layout, node.spacing, options.tokens),
+        style: styleOf(node.layout, node.spacing, options.tokens),
         children: [],
       };
       for (const child of children) {

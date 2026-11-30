@@ -45,11 +45,43 @@ describe('instances in the scene', () => {
       components: [card],
     });
     expect(scene.nodes['root']?.children).toEqual(['i']);
+    // The instance's own style is an outer box; the component root keeps its own inside.
     expect(scene.nodes['i']?.style).toEqual({ flex: 1 });
-    expect(scene.nodes['i']?.selectId).toBe('i');
-    expect(scene.nodes['i']?.children).toEqual(['i/b']);
+    expect(scene.nodes['i']?.children).toEqual(['i/r']);
+    expect(scene.nodes['i/r']?.style).toEqual({ flexDirection: 'row' });
+    expect(scene.nodes['i/r']?.selectId).toBe('i');
+    expect(scene.nodes['i/r']?.children).toEqual(['i/b']);
     expect(scene.nodes['i/b']?.props).toEqual({ label: 'Hola' });
     expect(scene.nodes['i/b']?.selectId).toBe('i');
+  });
+
+  it('an unstyled instance has no outer box and the root keeps its padding', () => {
+    const padded: JourneyComponent = {
+      ...card,
+      nodes: {
+        ...card.nodes,
+        r: node('r', {
+          ref: view,
+          children: ['b'],
+          spacing: { padding: { top: { type: 'literal', value: 16 } } },
+        }),
+      },
+    };
+    const screen = screenWith({});
+    screen.nodes['i'] = node('i', { instanceOf: 'c1' });
+    const scene = buildScene(screen, { components: [padded] });
+    expect(scene.nodes['root']?.children).toEqual(['i']);
+    expect(scene.nodes['i']?.style).toEqual({ paddingTop: 16 });
+    expect(scene.nodes['i']?.children).toEqual(['i/b']);
+
+    const styled = screenWith({});
+    styled.nodes['i'] = node('i', {
+      instanceOf: 'c1',
+      spacing: { padding: { top: { type: 'literal', value: 8 } } },
+    });
+    const outer = buildScene(styled, { components: [padded] });
+    expect(outer.nodes['i']?.style).toEqual({ paddingTop: 8 });
+    expect(outer.nodes['i/r']?.style).toEqual({ paddingTop: 16 });
   });
 
   it('a missing prop shows its name', () => {
