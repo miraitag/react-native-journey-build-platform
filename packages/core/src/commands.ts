@@ -337,6 +337,19 @@ export const insertNode =
     const screen = ownerOf(draft, input.screenId);
     const parent = nodeOf(screen, input.parentId);
     const source: Record<string, DocumentNode> = { ...input.subtree, [input.node.id]: input.node };
+    // Instances are leaves, live only on screens, and need their component in this journey.
+    const isScreen = 'states' in screen;
+    const dangling = (node: DocumentNode) =>
+      node.kind === 'component' &&
+      node.instanceOf !== undefined &&
+      (!isScreen || !draft.components?.some((c) => c.id === node.instanceOf));
+    const reachable = (id: string): boolean => {
+      const node = source[id];
+      return node !== undefined && (dangling(node) || node.children.some(reachable));
+    };
+    if ((parent.kind === 'component' && parent.instanceOf) || reachable(input.node.id)) {
+      throw new RnjbError('RNJB-609', { kind: 'nesting', name: input.parentId });
+    }
     const copy = (originalId: string): string => {
       const original = source[originalId];
       if (!original) throw new RnjbError('RNJB-601', { nodeId: originalId });

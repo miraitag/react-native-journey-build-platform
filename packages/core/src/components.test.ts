@@ -25,6 +25,8 @@ import {
   renameComponentProp,
   unexposeProp,
 } from './components.ts';
+import { extractFragment, insertFragment } from './fragment.ts';
+import { resolveInsertion } from './nesting.ts';
 import type { ComponentNode, RnjbDocument } from './entities.ts';
 import type { RnjbError } from './errors.ts';
 
@@ -403,5 +405,47 @@ describe('component commands', () => {
     expect(() => applyCommand(doc0, detachInstance('s1', 'i1'), cx)).toThrow(
       expect.objectContaining({ code: 'RNJB-609' }),
     );
+  });
+});
+
+describe('instances are leaves', () => {
+  const cx: CommandContext = {
+    ids: { next: () => `x${Math.random()}` },
+    clock: { now: () => '2026-01-01T00:00:00.000Z' },
+  };
+
+  it('a drop onto an instance lands after it, never inside', () => {
+    const doc = docWithComponent();
+    const target = resolveInsertion(doc.screens[0]!, 'i1', undefined, () => undefined);
+    expect(target).toMatchObject({ parentId: 'sr', index: 1 });
+  });
+
+  it('refuses a child under an instance', () => {
+    expect(() =>
+      applyCommand(
+        docWithComponent(),
+        insertNode({ screenId: 's1', parentId: 'i1', node: view('n') }),
+        cx,
+      ),
+    ).toThrow(expect.objectContaining({ code: 'RNJB-609' }));
+  });
+
+  it('pasting an instance into a component is refused', () => {
+    const doc = docWithComponent();
+    const fragment = extractFragment(doc.screens[0]!, ['i1'])!;
+    expect(() => applyCommand(doc, insertFragment('c1', 'r', 0, fragment), cx)).toThrow(
+      expect.objectContaining({ code: 'RNJB-609' }),
+    );
+  });
+
+  it('inserting an instance of a component the journey lacks is refused', () => {
+    const doc = docWithComponent();
+    const fragment = extractFragment(doc.screens[0]!, ['i1'])!;
+    const bare: RnjbDocument = { ...doc, components: [] };
+    expect(() => applyCommand(bare, insertFragment('s1', 'sr', 0, fragment), cx)).toThrow(
+      expect.objectContaining({ code: 'RNJB-609' }),
+    );
+    // With the component present the same paste works.
+    expect(() => applyCommand(doc, insertFragment('s1', 'sr', 0, fragment), cx)).not.toThrow();
   });
 });

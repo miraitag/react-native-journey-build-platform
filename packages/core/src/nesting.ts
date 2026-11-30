@@ -57,6 +57,9 @@ export function placeIn(
   child: NestingInfo | undefined,
   movingId?: string,
 ): { slot?: NodeSlot } | undefined {
+  // An instance renders its component: it is a leaf, whatever the View it looks like accepts.
+  const host = screen.nodes[parentId];
+  if (host?.kind === 'component' && host.instanceOf) return undefined;
   const verdict = checkNesting(parent, child);
   if (verdict.ok) return {};
   if (verdict.reason !== 'noChildren') return undefined;
