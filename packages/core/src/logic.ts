@@ -202,7 +202,7 @@ export const hookArguments = (hook: HookUsage): string[] =>
     .filter((name) => Object.hasOwn(hook.bindings, name))
     .map((name) => hook.bindings[name] as string);
 
-/** The view model line of a hook that returns a value: `const [count, setCount] = useState(0);`. */
+/** The screen line of a hook that returns a value: `const [count, setCount] = useState(0);`. */
 export const hookDeclaration = (hook: HookUsage, variable: string): string => {
   const call = `${hook.hook}(${hookArguments(hook).join(', ')})`;
   return isStateHook(hook)
@@ -210,8 +210,16 @@ export const hookDeclaration = (hook: HookUsage, variable: string): string => {
     : `const ${variable} = ${call};`;
 };
 
-/** Names the generated view model already uses; a hook result never takes one of them. */
-const VIEW_MODEL_NAMES = ['handlers', 'uiState', 'form', 'routeParams', 'navigation', 'route'];
+/** Names the generated screen already uses; a hook result never takes one of them. */
+const VIEW_MODEL_NAMES = [
+  'handlers',
+  'uiState',
+  'form',
+  'routeParams',
+  'navigation',
+  'route',
+  'styles',
+];
 
 const wordsOf = (text: string): string =>
   text
@@ -222,13 +230,21 @@ const wordsOf = (text: string): string =>
     .replace(/^-+|-+$/g, '') || 'screen';
 
 /**
- * The variable that holds each hook's result in the generated view model, by hook id (`useCart`
+ * The variable that holds each hook's result in the generated screen, by hook id (`useCart`
  * → `cartResult`, then `cartResult2`…). One per id, so dependencies point at the right one when a
  * hook repeats; the editor shows the same names so a prop can read them.
  */
-export function hookVariables(screen: Pick<Screen, 'logic'>): Map<string, string> {
+export function hookVariables(
+  screen: Pick<Screen, 'logic'>,
+  /** Other names in the screen's scope (actions, `goTo` functions) a result must not take. */
+  reserved: Iterable<string> = [],
+): Map<string, string> {
   // The hooks it imports too: `const useState = useState()` would read itself.
-  const names = new Set([...VIEW_MODEL_NAMES, ...screen.logic.hooks.map((hook) => hook.hook)]);
+  const names = new Set([
+    ...VIEW_MODEL_NAMES,
+    ...reserved,
+    ...screen.logic.hooks.map((hook) => hook.hook),
+  ]);
   const variables = new Map<string, string>();
   for (const hook of screen.logic.hooks) {
     if (!hook.hook || !hook.library || isEffectUsage(hook)) continue;

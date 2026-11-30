@@ -213,6 +213,18 @@ describe('screen logic', () => {
     // `setCount` is taken by the setter of `count`.
     expect([...variables.values()]).toEqual(['count', 'setCount2', 'total']);
 
+    // `styles` is module-level, and the screen's actions and `goTo` functions share its scope.
+    const shared = hookVariables(
+      {
+        logic: {
+          hooks: [usage('a', 'useState', 'styles'), usage('b', 'useMemo', 'submit')],
+          blocks: [],
+        },
+      },
+      ['submit', 'goToDetalle'],
+    );
+    expect([...shared.values()]).toEqual(['styles2', 'submit2']);
+
     const { ctx, doc, screenId } = setup();
     let id = '';
     let next = applyCommand(
