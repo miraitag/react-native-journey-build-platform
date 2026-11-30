@@ -12,6 +12,11 @@ const node = (props: Record<string, unknown>): DocumentNode =>
   }) as unknown as DocumentNode;
 
 describe('textPropOf', () => {
+  it('gives nothing for an instance', () => {
+    const instance = { ...node({ title: { type: 'literal', value: 'Hi' } }), instanceOf: 'c1' };
+    expect(textPropOf(instance as DocumentNode, {})).toBeUndefined();
+  });
+
   it('prefers a text-like prop and resolves document strings', () => {
     expect(
       textPropOf(

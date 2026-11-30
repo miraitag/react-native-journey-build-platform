@@ -12,7 +12,8 @@ export function textPropOf(
   node: DocumentNode | undefined,
   strings: Record<string, string>,
 ): { name: string; text: string } | undefined {
-  if (node?.kind !== 'component') return undefined;
+  // An instance's text belongs to its component; its props are edited in the Inspector.
+  if (node?.kind !== 'component' || node.instanceOf !== undefined) return undefined;
   const names = [
     ...TEXT_PROPS.filter((name) => name in node.props),
     ...Object.keys(node.props).filter((name) => !TEXT_PROPS.includes(name)),
