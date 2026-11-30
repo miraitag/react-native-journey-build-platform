@@ -243,6 +243,23 @@ describe('component commands', () => {
     expect(instancesOf(doc, made[0]?.id ?? '')).toHaveLength(2);
   });
 
+  it('a linked block brings the texts it uses, without rewriting existing ones', () => {
+    const text = (key: string): ComponentNode =>
+      view('x', { props: { label: { type: 'string', key } } });
+    const block = {
+      key: 'blk',
+      name: 'offer',
+      rootId: 'x',
+      nodes: { x: text('new.key') },
+      strings: { 'new.key': 'Hola', 'old.key': 'Pisado' },
+    };
+    const base = screenDoc();
+    base.strings['old.key'] = 'Original';
+    const { document } = applyCommand(base, insertComponentFromBlock('s1', 'sr', 0, block), cx);
+    expect(document.strings['new.key']).toBe('Hola');
+    expect(document.strings['old.key']).toBe('Original');
+  });
+
   it('exposing a prop moves its value to every instance', () => {
     const doc = applyCommand(screenDoc(), exposeProp('c1', 't', 'title', 'title'), cx).document;
     expect(doc.components?.[0]?.props).toEqual([{ name: 'title', type: 'string' }]);

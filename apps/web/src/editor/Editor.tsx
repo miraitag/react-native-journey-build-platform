@@ -161,12 +161,16 @@ function LoadedEditor({ tab, document }: { tab: DocumentTab; document: RnjbDocum
     editable && screen
       ? (item: DraggedComponent, targetNodeId?: string, position?: DropPosition) => {
           // A library block becomes an instance of its component; inside a component it is copied.
-          const linked =
-            item.blockKey && document.screens.some((candidate) => candidate.id === screen.id)
-              ? insertLinkedBlockCommand(screen, packs, item, targetNodeId, (nodeId) =>
-                  onSelect(screen.id, nodeId),
-                )
-              : undefined;
+          const linked = item.blockKey
+            ? insertLinkedBlockCommand(
+                screen,
+                document.screens.some((candidate) => candidate.id === screen.id),
+                packs,
+                item,
+                targetNodeId,
+                (nodeId) => onSelect(screen.id, nodeId),
+              )
+            : undefined;
           if (linked) return run(linked);
           const command = insertComponentCommand(
             screen,

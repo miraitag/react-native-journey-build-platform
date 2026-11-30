@@ -133,6 +133,8 @@ export function planInsertion(
  */
 export function insertLinkedBlockCommand(
   screen: Screen,
+  /** False inside a component's own frame: instances do not nest. */
+  onScreen: boolean,
   packs: readonly LibraryPack[],
   item: DraggedComponent,
   targetNodeId: string | undefined,
@@ -140,7 +142,7 @@ export function insertLinkedBlockCommand(
 ): Command | undefined {
   const { block, blockKey, blockName } = item;
   const rootId = block?.rootIds[0];
-  if (!block || !blockKey || !rootId) return undefined;
+  if (!onScreen || !block || !blockKey || !rootId) return undefined;
   const nodes = block.nodes as Record<string, DocumentNode>;
   if (Object.values(nodes).some((node) => node.kind === 'component' && node.instanceOf))
     return undefined;
@@ -150,7 +152,13 @@ export function insertLinkedBlockCommand(
     screen.id,
     target.parentId,
     target.index,
-    { key: blockKey, name: blockName ?? blockKey, rootId, nodes },
+    {
+      key: blockKey,
+      name: blockName ?? blockKey,
+      rootId,
+      nodes,
+      ...(block.strings ? { strings: { ...block.strings } } : {}),
+    },
     onCreated,
   );
 }

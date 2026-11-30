@@ -458,6 +458,7 @@ export const es = {
       forScreen: 'Hooks de la pantalla {screen}',
       forComponent: 'Hooks del componente {name}',
       moveTo: 'Mover {name} a…',
+      moved: '{name} movido a {owner}',
       empty: 'La pantalla no usa hooks.',
       noPacks:
         'No hay packs de hooks. Agrega archivos JSON en packs/hooks/ del espacio de trabajo para poder añadir hooks.',

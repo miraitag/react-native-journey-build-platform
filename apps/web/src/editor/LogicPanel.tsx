@@ -17,6 +17,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import {
   hookDeclaration,
   hookVariables,
@@ -587,7 +588,17 @@ function HookItem({
                   <MenuItem
                     key={target.id}
                     // A refused move (RNJB-603) is reported by `onRun`.
-                    onSelect={() => onRun(moveHookToOwner(screen.id, hook.id, target.id))}
+                    onSelect={() => {
+                      onRun(moveHookToOwner(screen.id, hook.id, target.id));
+                      // `onRun` hides a refusal, so the toast repeats the rule (RNJB-603).
+                      const tied =
+                        hook.dependencies.length > 0 ||
+                        screen.logic.hooks.some((other) => other.dependencies.includes(hook.id));
+                      if (!tied)
+                        toast.success(
+                          i18n.t('editor.logic.moved', { name: hook.hook, owner: target.name }),
+                        );
+                    }}
                   >
                     {target.name}
                   </MenuItem>

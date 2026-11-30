@@ -454,6 +454,7 @@ export const en: Messages = {
       forScreen: 'Hooks of the screen {screen}',
       forComponent: 'Hooks of the component {name}',
       moveTo: 'Move {name} to…',
+      moved: '{name} moved to {owner}',
       empty: 'The screen uses no hooks.',
       noPacks:
         'There are no hooks packs. Add JSON files under packs/hooks/ in the workspace to be able to add hooks.',

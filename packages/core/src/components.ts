@@ -218,6 +218,8 @@ export interface ComponentBlock {
   name: string;
   rootId: string;
   nodes: Record<string, DocumentNode>;
+  /** Texts its `string` props use; a key already in the journey wins. */
+  strings?: Record<string, string>;
 }
 
 /** Inserts an instance of the block's component, creating it the first time (`origin`). */
@@ -231,6 +233,7 @@ export const insertComponentFromBlock =
   ): Command =>
   (draft, context) => {
     screenOf(draft, ownerId);
+    for (const [key, text] of Object.entries(block.strings ?? {})) draft.strings[key] ??= text;
     let component = draft.components?.find((candidate) => candidate.origin === block.key);
     if (!component) {
       if (hasInstance(block.nodes)) throw invalid('nesting', block.name);
