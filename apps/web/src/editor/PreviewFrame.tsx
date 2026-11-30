@@ -69,7 +69,7 @@ interface PreviewFrameProps {
   /** Document texts, shown in the preview. */
   strings: Record<string, string>;
   /** Components of the document, so instances show their content. */
-  components?: readonly JourneyComponent[] | undefined;
+  components: readonly JourneyComponent[];
   /** Commits text typed on the canvas (double click); absent when the document is read-only. */
   onEditText: ((nodeId: string, prop: string, text: string) => void) | undefined;
   /** Commits a spacing value dragged on the canvas; absent when the document is read-only. */
@@ -250,7 +250,7 @@ export function PreviewFrame({
         strings,
         codeLabel,
         emptyLabel,
-        ...(components ? { components } : {}),
+        components,
       }),
     [screen, sample, strings, codeLabel, emptyLabel, components],
   );

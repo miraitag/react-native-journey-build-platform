@@ -712,7 +712,7 @@ export function Board({
                 onEditText={editing(screen.id) ? onEditText : undefined}
                 onSetSpacing={editing(screen.id) ? onSetSpacing : undefined}
                 strings={document.strings}
-                components={document.components}
+                components={document.components ?? []}
                 getZoom={getZoom}
               />
             ) : null,
@@ -845,6 +845,7 @@ export function Board({
           previewTheme={previewTheme}
           stateId={stateId}
           strings={document.strings}
+          components={document.components ?? []}
         />
       )}
 
@@ -925,7 +926,7 @@ interface FrameProps {
   onEditText: BoardProps['onEditText'];
   onSetSpacing: BoardProps['onSetSpacing'];
   strings: Record<string, string>;
-  components: readonly JourneyComponent[] | undefined;
+  components: readonly JourneyComponent[];
   getZoom: () => number;
 }
 

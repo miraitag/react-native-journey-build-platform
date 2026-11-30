@@ -46,6 +46,7 @@ describe('instances in the scene', () => {
     });
     expect(scene.nodes['root']?.children).toEqual(['i']);
     expect(scene.nodes['i']?.style).toEqual({ flex: 1 });
+    expect(scene.nodes['i']?.selectId).toBe('i');
     expect(scene.nodes['i']?.children).toEqual(['i/b']);
     expect(scene.nodes['i/b']?.props).toEqual({ label: 'Hola' });
     expect(scene.nodes['i/b']?.selectId).toBe('i');

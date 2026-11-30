@@ -172,7 +172,7 @@ const PreviewNode = memo(function PreviewNodeView({ id, depth }: { id: string; d
       real as Parameters<typeof createElement<Record<string, unknown>>>[0],
       {
         ...node.props,
-        dataSet: { nodeId: node.selectId ?? id },
+        dataSet: { nodeId: node.selectId ?? id, ...(node.selectId ? { part: '' } : {}) },
         ...(scroll
           ? {
               style: emptyScroll ? [emptyScroll.style, style] : style,
@@ -190,7 +190,10 @@ const PreviewNode = memo(function PreviewNodeView({ id, depth }: { id: string; d
     );
   }
   return (
-    <View dataSet={{ nodeId: node.selectId ?? id }} style={node.style}>
+    <View
+      dataSet={{ nodeId: node.selectId ?? id, ...(node.selectId ? { part: '' } : {}) }}
+      style={node.style}
+    >
       {isRenderable(real) ? (
         <Guard fallback={placeholder} attempt={node}>
           {createElement(real, { ...node.props, ...slotProps }, ...children)}
@@ -305,7 +308,8 @@ function textAt(x: number, y: number): Partial<Extract<FrameMessage, { type: 'rn
   const element = document.elementFromPoint(x, y);
   const owner = element?.closest<HTMLElement>('[data-node-id]');
   const nodeId = owner?.dataset['nodeId'];
-  if (!element || !nodeId) return {};
+  // Text inside an instance belongs to its component: its value is set in the instance's props.
+  if (!element || !nodeId || owner?.hasAttribute('data-part')) return {};
   const field =
     element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement
       ? element.value || element.placeholder

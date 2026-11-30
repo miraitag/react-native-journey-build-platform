@@ -234,7 +234,7 @@ export function buildScene(screen: Screen, options: SceneOptions = {}): Scene {
         children: children.map(frame.out),
       };
     }
-    if (frame.select !== undefined && frame.select !== outId) entry.selectId = frame.select;
+    if (frame.select !== undefined) entry.selectId = frame.select;
     nodes[outId] = entry;
     // Pushed in reverse so the first child is drawn first.
     const plain = children.filter((child) => !slotted.includes(child));

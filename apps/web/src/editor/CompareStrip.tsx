@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import type { Screen } from '@rnjb/core';
+import type { JourneyComponent, Screen } from '@rnjb/core';
 import type { Device } from '@rnjb/pack-schema';
 import { Badge, Button, IconButton, Select } from '@rnjb/ui';
 import { useDialogs } from '../app/dialogs-store.ts';
@@ -35,11 +35,13 @@ export function CompareView({
   previewTheme,
   stateId,
   strings,
+  components,
 }: {
   screen: Screen;
   previewTheme: 'light' | 'dark';
   stateId: string | undefined;
   strings: Record<string, string>;
+  components: readonly JourneyComponent[];
 }) {
   const i18n = useT();
   const devices = useDevices((state) => state.devices);
@@ -181,6 +183,7 @@ export function CompareView({
                       onInsertComponent={undefined}
                       canInsertComponent={undefined}
                       strings={strings}
+                      components={components}
                       onEditText={undefined}
                       onSetSpacing={undefined}
                       fold={view.separating ? view.hinge : undefined}
