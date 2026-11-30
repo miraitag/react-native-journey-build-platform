@@ -13,6 +13,7 @@ import {
   isLayoutContainer,
   parentNodeOf,
   type DropPosition,
+  type JourneyComponent,
   type Screen,
   type SpacingTarget,
 } from '@rnjb/core';
@@ -67,6 +68,8 @@ interface PreviewFrameProps {
   onResizeNode?: ((nodeId: string, size: Size) => void) | undefined;
   /** Document texts, shown in the preview. */
   strings: Record<string, string>;
+  /** Components of the document, so instances show their content. */
+  components?: readonly JourneyComponent[] | undefined;
   /** Commits text typed on the canvas (double click); absent when the document is read-only. */
   onEditText: ((nodeId: string, prop: string, text: string) => void) | undefined;
   /** Commits a spacing value dragged on the canvas; absent when the document is read-only. */
@@ -194,6 +197,7 @@ export function PreviewFrame({
   onApplyLayout,
   onResizeNode,
   strings,
+  components,
   onEditText,
   onSetSpacing,
   fold,
@@ -240,8 +244,15 @@ export function PreviewFrame({
   const emptyLabel = i18n.t('editor.layout.emptyZone');
   const sample = screen.states.find((state) => state.id === stateId)?.sample;
   const scene = useMemo(
-    () => buildScene(screen, { ...(sample ? { sample } : {}), strings, codeLabel, emptyLabel }),
-    [screen, sample, strings, codeLabel, emptyLabel],
+    () =>
+      buildScene(screen, {
+        ...(sample ? { sample } : {}),
+        strings,
+        codeLabel,
+        emptyLabel,
+        ...(components ? { components } : {}),
+      }),
+    [screen, sample, strings, codeLabel, emptyLabel, components],
   );
   const height = Math.max(1, size.height - insets.top - insets.bottom);
 

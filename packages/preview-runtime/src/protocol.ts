@@ -19,6 +19,8 @@ export const sceneNodeSchema = z.strictObject({
   /** Layout and spacing as plain numeric/keyword style, validated while the scene is built. */
   style: z.record(z.string(), z.union([z.string(), z.number()])),
   children: z.array(z.string()),
+  /** Part of an instance: a click or highlight goes to this node instead of its own id. */
+  selectId: z.string().optional(),
   /** A layout container: its style is its own box, and `hint` labels it while it is empty. */
   container: z.strictObject({ hint: z.string().optional() }).optional(),
   /** Child nodes passed as a prop instead (`icon`): as an element, or as a component type. */

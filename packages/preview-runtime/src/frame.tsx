@@ -172,7 +172,7 @@ const PreviewNode = memo(function PreviewNodeView({ id, depth }: { id: string; d
       real as Parameters<typeof createElement<Record<string, unknown>>>[0],
       {
         ...node.props,
-        dataSet: { nodeId: id },
+        dataSet: { nodeId: node.selectId ?? id },
         ...(scroll
           ? {
               style: emptyScroll ? [emptyScroll.style, style] : style,
@@ -190,7 +190,7 @@ const PreviewNode = memo(function PreviewNodeView({ id, depth }: { id: string; d
     );
   }
   return (
-    <View dataSet={{ nodeId: id }} style={node.style}>
+    <View dataSet={{ nodeId: node.selectId ?? id }} style={node.style}>
       {isRenderable(real) ? (
         <Guard fallback={placeholder} attempt={node}>
           {createElement(real, { ...node.props, ...slotProps }, ...children)}
@@ -336,7 +336,8 @@ function collectRects(root: HTMLElement): Record<string, NodeRect> {
   const rects: Record<string, NodeRect> = {};
   for (const element of root.querySelectorAll<HTMLElement>('[data-node-id]')) {
     const id = element.dataset['nodeId'];
-    if (!id) continue;
+    // Parts of an instance share its id: the outermost element, which comes first, is its box.
+    if (!id || rects[id]) continue;
     let box = element.getBoundingClientRect();
     if (box.width === 0 || box.height === 0) {
       // An overlay leaves its own node empty in the layout.

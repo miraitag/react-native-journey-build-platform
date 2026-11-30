@@ -23,7 +23,14 @@ import {
   X,
   Anchor,
 } from 'lucide-react';
-import type { DocumentNode, DropPosition, RnjbDocument, Screen, SpacingTarget } from '@rnjb/core';
+import type {
+  DocumentNode,
+  DropPosition,
+  JourneyComponent,
+  RnjbDocument,
+  Screen,
+  SpacingTarget,
+} from '@rnjb/core';
 import type { Device } from '@rnjb/pack-schema';
 import { Badge, Button, EmptyState, IconButton, cx } from '@rnjb/ui';
 import { usePreferences, useT } from '../app/preferences.ts';
@@ -705,6 +712,7 @@ export function Board({
                 onEditText={editing(screen.id) ? onEditText : undefined}
                 onSetSpacing={editing(screen.id) ? onSetSpacing : undefined}
                 strings={document.strings}
+                components={document.components}
                 getZoom={getZoom}
               />
             ) : null,
@@ -917,6 +925,7 @@ interface FrameProps {
   onEditText: BoardProps['onEditText'];
   onSetSpacing: BoardProps['onSetSpacing'];
   strings: Record<string, string>;
+  components: readonly JourneyComponent[] | undefined;
   getZoom: () => number;
 }
 
@@ -1151,6 +1160,7 @@ function Frame({
   onEditText,
   onSetSpacing,
   strings,
+  components,
   getZoom,
 }: FrameProps) {
   const i18n = useT();
@@ -1297,6 +1307,7 @@ function Frame({
             onApplyLayout={onApplyLayout}
             onResizeNode={onResizeNode}
             strings={strings}
+            components={components}
             onEditText={onEditText}
             onSetSpacing={onSetSpacing}
             fold={view?.separating ? view.hinge : undefined}

@@ -1,5 +1,14 @@
 import { isLayoutContainer } from '@rnjb/core';
-import type { JsonValue, Layout, PropValue, Screen, Spacing, SpacingValue } from '@rnjb/core';
+import type {
+  DocumentNode,
+  JourneyComponent,
+  JsonValue,
+  Layout,
+  PropValue,
+  Screen,
+  Spacing,
+  SpacingValue,
+} from '@rnjb/core';
 import type { Scene, SceneNode } from './protocol.ts';
 
 type Display = string | number | boolean | null;
@@ -14,6 +23,8 @@ export interface SceneOptions {
   codeLabel?: string;
   /** Shown inside a layout container that has nothing in it yet. */
   emptyLabel?: string;
+  /** Components of the document, to draw the instances that point at them. */
+  components?: readonly JourneyComponent[];
 }
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -113,37 +124,101 @@ export function styleOf(
   return style;
 }
 
-/** Flat, serialisable snapshot of a screen for the preview iframe. Unreachable nodes are left out. */
+interface Frame {
+  nodes: Record<string, DocumentNode>;
+  /** Id in the scene of a node of this frame. */
+  out: (id: string) => string;
+  resolve: (value: PropValue) => Display;
+  /** The outermost instance the nodes belong to: a click on any of them selects it. */
+  select?: string;
+  /** Components being expanded, so one that contains itself ends instead of looping. */
+  chain: readonly string[];
+}
+
+/**
+ * Flat, serialisable snapshot of a screen for the preview iframe. Unreachable nodes are left out.
+ * An instance is drawn as the nodes of its component (ids `${instance}/${node}`, selecting the
+ * instance); a missing component draws nothing.
+ */
 export function buildScene(screen: Screen, options: SceneOptions = {}): Scene {
   const nodes: Scene['nodes'] = {};
-  const stack = [screen.rootId];
+  const components = new Map((options.components ?? []).map((item) => [item.id, item]));
+  const componentOf = (frame: Frame, node: DocumentNode | undefined) =>
+    node?.kind === 'component' && node.instanceOf !== undefined
+      ? frame.chain.includes(node.instanceOf)
+        ? undefined
+        : components.get(node.instanceOf)
+      : undefined;
+  const drawn = (frame: Frame, id: string) => {
+    const node = frame.nodes[id];
+    return (
+      node !== undefined &&
+      (node.kind !== 'component' ||
+        node.instanceOf === undefined ||
+        componentOf(frame, node) !== undefined)
+    );
+  };
+  const top: Frame = {
+    nodes: screen.nodes,
+    out: (id) => id,
+    resolve: (value) => resolveProp(value, options),
+    chain: [],
+  };
+  const stack: { frame: Frame; id: string; style?: Record<string, string | number> }[] = [
+    { frame: top, id: screen.rootId },
+  ];
   while (stack.length > 0) {
-    const id = stack.pop() as string;
-    const node = screen.nodes[id];
-    if (!node || nodes[id]) continue;
+    const { frame, id, style } = stack.pop() as (typeof stack)[number];
+    const node = frame.nodes[id];
+    const outId = frame.out(id);
+    if (!node || nodes[outId]) continue;
+    const component = componentOf(frame, node);
+    if (node.kind === 'component' && node.instanceOf !== undefined) {
+      if (!component) continue;
+      const inner: Frame = {
+        nodes: component.nodes,
+        out: (child) => (child === component.rootId ? outId : `${outId}/${child}`),
+        resolve: (value) => {
+          if (value.type !== 'binding' || value.source !== 'prop')
+            return resolveProp(value, options);
+          const given = Object.hasOwn(node.props, value.path) ? node.props[value.path] : undefined;
+          return given ? frame.resolve(given) : `{${value.path}}`;
+        },
+        select: frame.select ?? outId,
+        chain: [...frame.chain, component.id],
+      };
+      // The instance's own layout and spacing replace the component root's, as in the export.
+      stack.push({
+        frame: inner,
+        id: component.rootId,
+        style: styleOf(node.layout, node.spacing, options.tokens),
+      });
+      continue;
+    }
     let entry: SceneNode;
+    const slotted: string[] = [];
+    const children = node.children.filter((child) => drawn(frame, child));
     if (node.kind === 'component') {
       const props: SceneNode['props'] = {};
-      for (const [name, value] of Object.entries(node.props))
-        props[name] = resolveProp(value, options);
+      for (const [name, value] of Object.entries(node.props)) props[name] = frame.resolve(value);
       entry = {
-        id,
+        id: outId,
         kind: 'component',
         label: node.name ?? node.ref.component,
         ref: { package: node.ref.package, component: node.ref.component },
         props,
-        style: styleOf(node.layout, node.spacing, options.tokens),
+        style: style ?? styleOf(node.layout, node.spacing, options.tokens),
         children: [],
       };
-      for (const child of node.children) {
-        const found = screen.nodes[child];
-        if (!found) continue;
-        if (found.kind === 'component' && found.slot) {
+      for (const child of children) {
+        const found = frame.nodes[child];
+        if (found?.kind === 'component' && found.slot) {
+          slotted.push(child);
           (entry.slots ??= {})[found.slot.prop] = {
-            id: child,
+            id: frame.out(child),
             ...(found.slot.component ? { component: true as const } : {}),
           };
-        } else entry.children.push(child);
+        } else entry.children.push(frame.out(child));
       }
       if (isLayoutContainer(node.ref)) {
         entry.container =
@@ -151,18 +226,21 @@ export function buildScene(screen: Screen, options: SceneOptions = {}): Scene {
       }
     } else {
       entry = {
-        id,
+        id: outId,
         kind: 'code',
         label: node.name ?? options.codeLabel ?? 'code',
         props: {},
         style: {},
-        children: node.children.filter((child) => screen.nodes[child] !== undefined),
+        children: children.map(frame.out),
       };
     }
-    nodes[id] = entry;
-    for (let index = entry.children.length - 1; index >= 0; index--)
-      stack.push(entry.children[index] as string);
-    for (const slot of Object.values(entry.slots ?? {})) stack.push(slot.id);
+    if (frame.select !== undefined && frame.select !== outId) entry.selectId = frame.select;
+    nodes[outId] = entry;
+    // Pushed in reverse so the first child is drawn first.
+    const plain = children.filter((child) => !slotted.includes(child));
+    for (let index = plain.length - 1; index >= 0; index--)
+      stack.push({ frame, id: plain[index] as string });
+    for (const child of slotted) stack.push({ frame, id: child });
   }
   return { screenId: screen.id, rootId: screen.rootId, nodes };
 }
