@@ -1,3 +1,4 @@
+import { applyPatches } from 'immer';
 import { describe, expect, it } from 'vitest';
 import {
   addConnection,
@@ -9,9 +10,21 @@ import {
   renameScreen,
   setConnectionTarget,
   setInitialScreen,
+  setProp,
   type CommandContext,
 } from './commands.ts';
-import { instancesOf, ownerOf } from './components.ts';
+import {
+  createComponent,
+  detachInstance,
+  exposeProp,
+  insertComponentFromBlock,
+  instancesOf,
+  moveHookToOwner,
+  ownerOf,
+  removeComponent,
+  renameComponentProp,
+  unexposeProp,
+} from './components.ts';
 import type { ComponentNode, RnjbDocument } from './entities.ts';
 import type { RnjbError } from './errors.ts';
 
@@ -112,5 +125,187 @@ describe('journey components', () => {
         expect.objectContaining({ code: 'RNJB-602' }),
       );
     }
+  });
+});
+
+describe('component commands', () => {
+  let n = 0;
+  const cx: CommandContext = {
+    ids: { next: () => `n${++n}` },
+    clock: { now: () => '2026-01-01T00:00:00.000Z' },
+  };
+  const lit = (value: string | number | boolean) => ({ type: 'literal' as const, value });
+
+  function screenDoc(): RnjbDocument {
+    const base = docWithComponent();
+    return {
+      ...base,
+      screens: [
+        {
+          id: 's1',
+          name: 'A',
+          rootId: 'sr',
+          nodes: {
+            sr: view('sr', { children: ['a', 'i1'] }),
+            a: view('a', {
+              children: ['b'],
+              layout: { flex: 1 },
+              spacing: { gap: { type: 'literal', value: 4 } },
+            }),
+            b: view('b', { props: { title: lit('Hi') } }),
+            i1: view('i1', { instanceOf: 'c1' }),
+          },
+          states: [],
+          logic: {
+            hooks: [
+              {
+                id: 'h1',
+                hook: 'useX',
+                library: 'l',
+                version: '1',
+                bindings: {},
+                dependencies: [],
+              },
+            ],
+            blocks: [],
+          },
+        },
+        {
+          id: 's2',
+          name: 'B',
+          rootId: 'r2',
+          nodes: { r2: view('r2', { children: ['i2'] }), i2: view('i2', { instanceOf: 'c1' }) },
+          states: [],
+          logic: { hooks: [], blocks: [] },
+        },
+      ],
+      components: [
+        {
+          id: 'c1',
+          name: 'OfferCard',
+          rootId: 'r',
+          nodes: {
+            r: view('r', { children: ['t'] }),
+            t: view('t', { props: { title: lit('Hello') } }),
+          },
+          logic: { hooks: [], blocks: [] },
+          props: [],
+        },
+      ],
+    };
+  }
+
+  it('creates a component from a node and leaves an instance', () => {
+    let ids: [string, string] = ['', ''];
+    const doc = applyCommand(
+      screenDoc(),
+      createComponent('s1', ['a'], 'Card', (c, i) => (ids = [c, i])),
+      cx,
+    ).document;
+    const comp = doc.components?.find((c) => c.id === ids[0]);
+    expect(comp).toMatchObject({ name: 'Card', rootId: 'a', props: [] });
+    expect(Object.keys(comp?.nodes ?? {}).sort()).toEqual(['a', 'b']);
+    const inst = doc.screens[0]?.nodes[ids[1]] as ComponentNode;
+    expect(inst).toMatchObject({ instanceOf: ids[0], children: [], layout: { flex: 1 } });
+    expect(doc.screens[0]?.nodes.sr?.children).toEqual([ids[1], 'i1']);
+    expect(doc.screens[0]?.nodes.a).toBeUndefined();
+  });
+
+  it('undo of createComponent restores the nodes', () => {
+    const before = screenDoc();
+    const { document, inversePatches } = applyCommand(
+      before,
+      createComponent('s1', ['a'], 'Card'),
+      cx,
+    );
+    expect(applyPatches(document, inversePatches)).toEqual(before);
+  });
+
+  it('rejects an invalid or taken component name', () => {
+    for (const name of ['card', 'OfferCard', 'A-b']) {
+      expect(() => applyCommand(screenDoc(), createComponent('s1', ['a'], name), cx)).toThrow(
+        expect.objectContaining({ code: 'RNJB-609' }),
+      );
+    }
+  });
+
+  it('a block inserted twice reuses one component', () => {
+    const block = { key: 'blk', name: 'offer-card', rootId: 'x', nodes: { x: view('x') } };
+    let doc = applyCommand(
+      screenDoc(),
+      insertComponentFromBlock('s1', 'sr', 0, block),
+      cx,
+    ).document;
+    doc = applyCommand(doc, insertComponentFromBlock('s2', 'r2', 0, block), cx).document;
+    const made = doc.components?.filter((c) => c.origin === 'blk') ?? [];
+    expect(made).toHaveLength(1);
+    expect(made[0]?.name).toBe('OfferCard2');
+    expect(instancesOf(doc, made[0]?.id ?? '')).toHaveLength(2);
+  });
+
+  it('exposing a prop moves its value to every instance', () => {
+    const doc = applyCommand(screenDoc(), exposeProp('c1', 't', 'title', 'title'), cx).document;
+    expect(doc.components?.[0]?.props).toEqual([{ name: 'title', type: 'string' }]);
+    expect(
+      doc.components?.[0]?.nodes.t?.kind === 'component' && doc.components[0].nodes.t.props.title,
+    ).toEqual({
+      type: 'binding',
+      source: 'prop',
+      path: 'title',
+    });
+    for (const id of ['i1', 'i2']) {
+      const node = Object.values(doc.screens.flatMap((s) => Object.values(s.nodes))).find(
+        (x) => x.id === id,
+      ) as ComponentNode;
+      expect(node.props.title).toEqual(lit('Hello'));
+    }
+  });
+
+  it('renaming a prop renames it in every instance', () => {
+    let doc = applyCommand(screenDoc(), exposeProp('c1', 't', 'title', 'title'), cx).document;
+    doc = applyCommand(doc, renameComponentProp('c1', 'title', 'heading'), cx).document;
+    expect(doc.components?.[0]?.props[0]?.name).toBe('heading');
+    expect((doc.screens[0]?.nodes.i1 as ComponentNode).props).toHaveProperty('heading');
+    expect((doc.screens[0]?.nodes.i1 as ComponentNode).props).not.toHaveProperty('title');
+    expect((doc.components?.[0]?.nodes.t as ComponentNode).props.title).toMatchObject({
+      path: 'heading',
+    });
+  });
+
+  it("unexposing restores the first instance's value", () => {
+    let doc = applyCommand(screenDoc(), exposeProp('c1', 't', 'title', 'title'), cx).document;
+    doc = applyCommand(doc, setProp('s1', 'i1', 'title', lit('Custom')), cx).document;
+    doc = applyCommand(doc, unexposeProp('c1', 'title'), cx).document;
+    expect(doc.components?.[0]?.props).toEqual([]);
+    expect((doc.components?.[0]?.nodes.t as ComponentNode).props.title).toEqual(lit('Custom'));
+    expect((doc.screens[1]?.nodes.i2 as ComponentNode).props).toEqual({});
+  });
+
+  it('detaching copies the nodes with the instance values', () => {
+    let doc = applyCommand(screenDoc(), exposeProp('c1', 't', 'title', 'title'), cx).document;
+    doc = applyCommand(doc, setProp('s1', 'i1', 'title', lit('Custom')), cx).document;
+    doc = applyCommand(doc, detachInstance('s1', 'i1'), cx).document;
+    const screen = doc.screens[0];
+    expect(screen?.nodes.i1).toBeUndefined();
+    const rootId = screen?.nodes.sr?.children[1] as string;
+    const copy = screen?.nodes[rootId] as ComponentNode;
+    expect(copy.instanceOf).toBeUndefined();
+    const child = screen?.nodes[copy.children[0] as string] as ComponentNode;
+    expect(child.props.title).toEqual(lit('Custom'));
+    expect(instancesOf(doc, 'c1')).toHaveLength(1);
+  });
+
+  it('a component with instances cannot be removed', () => {
+    expect(() => applyCommand(screenDoc(), removeComponent('c1'), cx)).toThrow(
+      expect.objectContaining({ code: 'RNJB-609' }),
+    );
+    const noInstances: RnjbDocument = { ...screenDoc(), screens: [] };
+    expect(applyCommand(noInstances, removeComponent('c1'), cx).document.components).toEqual([]);
+  });
+
+  it('a hook moves from the screen to a component', () => {
+    const doc = applyCommand(screenDoc(), moveHookToOwner('s1', 'h1', 'c1'), cx).document;
+    expect(doc.screens[0]?.logic.hooks).toEqual([]);
+    expect(doc.components?.[0]?.logic.hooks.map((h) => h.id)).toEqual(['h1']);
   });
 });
