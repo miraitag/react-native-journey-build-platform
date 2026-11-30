@@ -278,6 +278,8 @@ export const en: Messages = {
       makePropDescription: 'The prop becomes a value given on each instance.',
       propName: 'Prop name',
       unexpose: 'Make fixed',
+      blockCopied:
+        '«{name}» was inserted as a copy: it cannot be linked to a component here, or when it holds instances.',
     },
     nodes: {
       copied: 'Nodes copied: {count}',
@@ -449,7 +451,9 @@ export const en: Messages = {
     logic: {
       noScreenTitle: 'No screen selected',
       noScreenBody: 'Pick a screen to see its logic.',
-      forScreen: 'Logic of {screen}',
+      forScreen: 'Hooks of the screen {screen}',
+      forComponent: 'Hooks of the component {name}',
+      moveTo: 'Move {name} to…',
       empty: 'The screen uses no hooks.',
       noPacks:
         'There are no hooks packs. Add JSON files under packs/hooks/ in the workspace to be able to add hooks.',

@@ -61,7 +61,10 @@ export function HooksPanel({
     if (!created) return;
     onShowHook(screenId);
     focus(created);
-    const target = document.screens.find((candidate) => candidate.id === screenId);
+    const target =
+      screen?.id === screenId
+        ? screen
+        : document.screens.find((candidate) => candidate.id === screenId);
     toast.success(i18n.t('editor.logic.added', { name: hook.name, screen: target?.name ?? '' }), {
       description: i18n.t('editor.logic.addedBody'),
     });

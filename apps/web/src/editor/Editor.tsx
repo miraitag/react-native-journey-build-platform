@@ -32,6 +32,7 @@ import { TopBar } from './TopBar.tsx';
 import { computeProblems } from './problems.ts';
 import {
   insertComponentCommand,
+  insertLinkedBlockCommand,
   moveNodeCommand,
   planInsertion,
   planNodeMove,
@@ -159,6 +160,14 @@ function LoadedEditor({ tab, document }: { tab: DocumentTab; document: RnjbDocum
   const onInsertComponent =
     editable && screen
       ? (item: DraggedComponent, targetNodeId?: string, position?: DropPosition) => {
+          // A library block becomes an instance of its component; inside a component it is copied.
+          const linked =
+            item.blockKey && document.screens.some((candidate) => candidate.id === screen.id)
+              ? insertLinkedBlockCommand(screen, packs, item, targetNodeId, (nodeId) =>
+                  onSelect(screen.id, nodeId),
+                )
+              : undefined;
+          if (linked) return run(linked);
           const command = insertComponentCommand(
             screen,
             packs,
@@ -167,8 +176,11 @@ function LoadedEditor({ tab, document }: { tab: DocumentTab; document: RnjbDocum
             (nodeId) => onSelect(screen.id, nodeId),
             position,
           );
-          if (command) run(command);
-          else
+          if (command) {
+            run(command);
+            if (item.blockKey)
+              toast.info(i18n.t('editor.components.blockCopied', { name: item.blockName ?? '' }));
+          } else
             toast.error(
               i18n.t(
                 layoutFirst && !hasLayout(screen)

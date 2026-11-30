@@ -53,11 +53,13 @@ export function hookReads(code: string, screen: Screen): Map<number, string[]> {
   return reads;
 }
 
-/** Per hook id, how many lines of the screen function's JSX (from `  return (` on) read its result. */
+/** Per hook id, how many lines of the screen (or component) function's JSX (from `  return (` on) read its result. */
 export function hookUses(code: string, screen: Screen): Map<string, number> {
   const lines = code.split('\n');
   // Logic blocks above the screen function may return JSX too; only its own `return (` counts.
-  const screenAt = lines.findIndex((line) => /^export function \w+Screen\(/.test(line));
+  const screenAt = lines.findIndex((line) =>
+    /^export (function \w+Screen\(|const \w+ = \()/.test(line),
+  );
   const start =
     screenAt < 0 ? 0 : lines.findIndex((line, i) => i > screenAt && /^\s*return \(/.test(line)) + 1;
   const uses = new Map<string, number>();

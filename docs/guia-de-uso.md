@@ -105,6 +105,18 @@ Si un archivo abierto cambia en disco (por ejemplo, después de un `git pull`):
 
 La vista previa corre aislada en un iframe y nunca ejecuta las expresiones del documento.
 
+## Componentes
+
+Un componente es un trozo de pantalla que se define una vez y se usa en varias partes: cada uso es una **instancia** enlazada, y editar el componente cambia todas.
+
+- **Crear uno:** selecciona nodos de una pantalla y, en **Inspector › Acciones de componente** (o en la paleta de comandos), pulsa **Crear componente** y ponle nombre. Los nodos pasan a ser el componente y en su lugar queda una instancia. La otra vía es **soltar un bloque** de la biblioteca (arrastrándolo o con **Añadir**): la primera vez crea el componente del bloque y cada vez que lo sueltas otra vez añade una instancia más del mismo. Un bloque que contiene instancias no se puede enlazar: se inserta como copia y un aviso lo dice.
+- **Verlo en el lienzo:** cada componente con usos tiene su marco `◇ Nombre · N usos`. Pulsarlo lo selecciona, como una pantalla: Capas, Inspector, Lógica y Hooks trabajan dentro de él.
+- **Marcar props:** dentro del componente, selecciona un nodo, pulsa 🔗 junto a una prop y elige **Hacer prop del componente**; dale nombre. **Dejar fija** la devuelve a un valor del componente. Un texto que se hace prop conserva su valor actual en cada instancia.
+- **Rellenar las props en la instancia:** selecciona la instancia; el Inspector muestra **Props de Nombre**. **Asignar** da el valor de cada prop en esa instancia, y cada instancia guarda el suyo.
+- **Separar:** en **Acciones de componente**, **Separar del componente** convierte la instancia en nodos normales de la pantalla, con los valores que tenía. Un componente sin instancias no tiene marco y no se exporta.
+- **Dónde se exportan:** un componente que usa una sola pantalla va en la carpeta `components/` de esa pantalla; si lo usan dos o más, o está marcado como compartido, va en `screens/components/`. Cada componente genera `<nombre>.tsx` y `<nombre>.props.ts`; **Ver código** los muestra con su ruta (una pestaña `Nombre` y otra `Nombre.props` por cada componente que usa la pantalla). Si abres **Ver código** con el marco de un componente seleccionado, solo ves sus dos archivos.
+- **Dónde viven sus hooks:** el encabezado de **Lógica** lo dice: «Hooks de la pantalla Inicio» o «Hooks del componente OfferCard». El panel **Hooks** y el arrastre al lienzo añaden el hook a lo que está seleccionado, pantalla o componente. Cada hook tiene **Mover a…**: dentro de un componente lista las pantallas que lo usan, y en una pantalla, los componentes que usa. Un hook que depende de otros, o del que otros dependen, no se puede mover: se avisa y no cambia nada.
+
 ## Dispositivos
 
 En la barra superior del editor:

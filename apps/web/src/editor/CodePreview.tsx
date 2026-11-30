@@ -8,11 +8,13 @@ import { useService } from '../services/service-store.ts';
 import { hookDeclarations, hookReads, hookUses } from './hook-lines.ts';
 import { KindMark } from './kinds.tsx';
 
-type FileKind = 'viewModel' | 'screen' | 'uiState';
+/** A screen's own files, or `c:<id>` / `p:<id>`: a component's `.tsx` and `.props.ts`. */
+type FileKind = 'viewModel' | 'screen' | 'uiState' | `c:${string}` | `p:${string}`;
 
 interface Preview {
   files: Record<string, string>;
   paths: { screen: string; viewModel: string; uiState: string } | undefined;
+  components: Record<string, { component: string; props: string }>;
 }
 
 /**
@@ -59,7 +61,10 @@ function PreviewBody({
   const online = useService((state) => state.status === 'online');
   const [preview, setPreview] = useState<Preview>();
   const [failed, setFailed] = useState<string>();
-  const [file, setFile] = useState<FileKind>('screen');
+  // A component frame shows only its own two files; a screen adds one pair per component it uses.
+  const own = document.components?.find((component) => component.id === screen.id);
+  const main: FileKind = own ? `c:${own.id}` : 'screen';
+  const [file, setFile] = useState<FileKind>(main);
   const [focus, setFocus] = useState(hookId);
   const codeRef = useRef<HTMLOListElement>(null);
 
@@ -68,8 +73,8 @@ function PreviewBody({
     let live = true;
     localService
       .previewExport(document)
-      .then(({ files, screenFiles }) => {
-        if (live) setPreview({ files, paths: screenFiles[screen.id] });
+      .then(({ files, screenFiles, componentFiles }) => {
+        if (live) setPreview({ files, paths: screenFiles[screen.id], components: componentFiles });
       })
       .catch((error: unknown) => {
         // Said here, in the dialog, so it never sits on «Generating» forever.
@@ -87,18 +92,34 @@ function PreviewBody({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [online]);
 
-  const path = preview?.paths?.[file];
+  const componentIds = own
+    ? [own.id]
+    : [
+        ...new Set(
+          Object.values(screen.nodes).flatMap((node) =>
+            node.kind === 'component' && node.instanceOf ? [node.instanceOf] : [],
+          ),
+        ),
+      ];
+  const pathOf = (kind: FileKind): string | undefined => {
+    if (kind.startsWith('c:')) return preview?.components[kind.slice(2)]?.component;
+    if (kind.startsWith('p:')) return preview?.components[kind.slice(2)]?.props;
+    return preview?.paths?.[kind as 'screen' | 'viewModel' | 'uiState'];
+  };
+  const path = pathOf(file);
   const code = path ? (preview?.files[path] ?? '') : '';
-  const screenCode = preview?.paths ? (preview.files[preview.paths.screen] ?? '') : '';
-  const declarations = hookDeclarations(screenCode, screen);
-  const uses = hookUses(screenCode, screen);
-  const reads = hookReads(code, screen);
+  const mainCode = preview?.files[pathOf(main) ?? ''] ?? '';
+  const declarations = hookDeclarations(mainCode, screen);
+  const uses = hookUses(mainCode, screen);
+  // Another component's code reads its own variables, not this owner's hooks.
+  const foreign = /^[cp]:/.test(file) && file !== main && file !== `p:${own?.id}`;
+  const reads = foreign ? new Map<number, string[]>() : hookReads(code, screen);
   const variables = hookVariables(screen);
   const kindOf = (id: string) =>
     screen.logic.hooks.find((hook) => hook.id === id && isEffectUsage(hook)) ? 'effect' : 'value';
   // Lines to mark in the file shown, by the hooks they belong to.
   const marked = new Map<number, string[]>([...reads].map(([line, ids]) => [line, [...ids]]));
-  if (file === 'screen')
+  if (file === main)
     for (const [id, line] of declarations) {
       const ids = marked.get(line) ?? [];
       if (!ids.includes(id)) marked.set(line, [...ids, id]);
@@ -107,7 +128,7 @@ function PreviewBody({
   useEffect(() => {
     if (!focus || !preview) return;
     const line =
-      file === 'screen'
+      file === main
         ? declarations.get(focus)
         : [...reads].find(([, ids]) => ids.includes(focus))?.[0];
     if (line)
@@ -139,7 +160,7 @@ function PreviewBody({
                   aria-pressed={focus === hook.id}
                   onClick={() => {
                     setFocus(hook.id);
-                    setFile('screen');
+                    setFile(main);
                   }}
                   className={cx(
                     'inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs',
@@ -165,9 +186,22 @@ function PreviewBody({
         value={file}
         onValueChange={setFile}
         options={[
-          { value: 'viewModel', label: i18n.t('editor.code.viewModel') },
-          { value: 'screen', label: i18n.t('editor.code.screen') },
-          { value: 'uiState', label: i18n.t('editor.code.uiState') },
+          ...(own
+            ? []
+            : [
+                { value: 'viewModel' as const, label: i18n.t('editor.code.viewModel') },
+                { value: 'screen' as const, label: i18n.t('editor.code.screen') },
+                { value: 'uiState' as const, label: i18n.t('editor.code.uiState') },
+              ]),
+          ...componentIds.flatMap((id) => {
+            const name = document.components?.find((component) => component.id === id)?.name;
+            return name && preview.components[id]
+              ? [
+                  { value: `c:${id}` as const, label: name },
+                  { value: `p:${id}` as const, label: `${name}.props` },
+                ]
+              : [];
+          }),
         ]}
       />
       <p className="font-mono text-2xs break-all text-fg-subtle">{path}</p>

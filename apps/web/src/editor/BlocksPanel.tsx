@@ -175,11 +175,11 @@ export function BlocksPanel({
                   onDragStart={(event) => {
                     event.dataTransfer.effectAllowed = 'copy';
                     event.dataTransfer.setData('text/plain', block.name);
-                    startDrag(draggedOfBlock(block));
+                    startDrag(draggedOfBlock(block, key));
                   }}
                   onDragEnd={endDrag}
                   aria-label={i18n.t('editor.catalog.add', { name: block.name })}
-                  onClick={() => onAdd?.(draggedOfBlock(block))}
+                  onClick={() => onAdd?.(draggedOfBlock(block, key))}
                   className="flex min-w-0 flex-1 items-center justify-between gap-2 px-1.5 py-1 text-left text-sm disabled:cursor-default"
                 >
                   <span className="truncate">{block.name}</span>

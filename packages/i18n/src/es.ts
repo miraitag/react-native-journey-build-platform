@@ -282,6 +282,8 @@ export const es = {
       makePropDescription: 'La prop pasa a ser un valor que se da en cada instancia.',
       propName: 'Nombre de la prop',
       unexpose: 'Dejar fija',
+      blockCopied:
+        '«{name}» se insertó como copia: no se puede enlazar a un componente aquí ni si contiene instancias.',
     },
     nodes: {
       copied: 'Nodos copiados: {count}',
@@ -453,7 +455,9 @@ export const es = {
     logic: {
       noScreenTitle: 'Sin pantalla seleccionada',
       noScreenBody: 'Elige una pantalla para ver su lógica.',
-      forScreen: 'Lógica de {screen}',
+      forScreen: 'Hooks de la pantalla {screen}',
+      forComponent: 'Hooks del componente {name}',
+      moveTo: 'Mover {name} a…',
       empty: 'La pantalla no usa hooks.',
       noPacks:
         'No hay packs de hooks. Agrega archivos JSON en packs/hooks/ del espacio de trabajo para poder añadir hooks.',

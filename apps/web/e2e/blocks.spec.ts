@@ -25,11 +25,15 @@ test('a selection saved as a block can be added again as one unit', async ({ pag
   await panel.getByRole('button', { name: 'Guardar como bloque' }).click();
   await expect(page.getByText(`Bloque «${name}» guardado`)).toBeVisible();
 
-  // Adding it inserts a View holding both chips, with fresh ids.
+  // Adding it inserts an instance of the block's component, not a copy of its nodes.
   await panel.getByRole('button', { name: `Añadir ${name} a la pantalla` }).click();
+  await expect(
+    page
+      .getByRole('region', { name: 'Lienzo del journey' })
+      .getByRole('button', { name: /^◇ Par\d+ · 1 uso$/ }),
+  ).toBeVisible();
   await page.getByRole('tab', { name: 'Capas' }).click();
-  await expect(chips).toHaveCount(4);
-  await expect(tree.getByRole('button', { name: 'View', exact: true })).toHaveCount(1);
+  await expect(chips).toHaveCount(2);
 
   // The block itself can be renamed and deleted from its menu; deleting can be undone.
   await page.getByRole('tab', { name: 'Bloques' }).click();

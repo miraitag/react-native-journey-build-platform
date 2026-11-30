@@ -76,3 +76,17 @@ describe('hook lines', () => {
     expect(hookUses(code, screen).get('s')).toBe(1);
   });
 });
+
+describe('hookUses in a component file', () => {
+  it('counts the reads in the JSX of `export const Name = (`', () => {
+    const code = [
+      'export const OfferCard = ({ title }: Props) => {',
+      '  const [count, setCount] = useState(0);',
+      '  return (',
+      '    <Chip label={count} />',
+      '  );',
+      '};',
+    ].join('\n');
+    expect(hookUses(code, screen).get('s')).toBe(1);
+  });
+});

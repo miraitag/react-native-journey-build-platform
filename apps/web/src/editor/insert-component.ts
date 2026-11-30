@@ -1,6 +1,7 @@
 import {
   checkNesting,
   defaultPropsOf,
+  insertComponentFromBlock,
   insertFragment,
   insertNode,
   moveNode,
@@ -31,6 +32,9 @@ export interface DraggedComponent {
   component: string;
   /** Set for a block: its nodes are copied with fresh ids; `package`/`component` are its root's. */
   block?: NodeFragment;
+  /** Set when the block comes from the library: dropping it makes a linked instance of its component. */
+  blockKey?: string;
+  blockName?: string;
   /** Name of the new node in Layers and on the grid (`Fila`), when the component alone says little. */
   name?: string;
   /** A layout container from the catalog starts with this layout (a row, `flex: 1`). */
@@ -120,6 +124,34 @@ export function planInsertion(
       (nodeId) => nodeInfo(packs, screen.nodes[nodeId]),
     ),
     item,
+  );
+}
+
+/**
+ * Command that inserts a library block as an instance of its component. `undefined` when it
+ * cannot be one (the block holds an instance, lands in a slot or nowhere): the caller copies it.
+ */
+export function insertLinkedBlockCommand(
+  screen: Screen,
+  packs: readonly LibraryPack[],
+  item: DraggedComponent,
+  targetNodeId: string | undefined,
+  onCreated?: (nodeId: string) => void,
+): Command | undefined {
+  const { block, blockKey, blockName } = item;
+  const rootId = block?.rootIds[0];
+  if (!block || !blockKey || !rootId) return undefined;
+  const nodes = block.nodes as Record<string, DocumentNode>;
+  if (Object.values(nodes).some((node) => node.kind === 'component' && node.instanceOf))
+    return undefined;
+  const target = planInsertion(screen, packs, item, targetNodeId);
+  if (!target || target.slot) return undefined;
+  return insertComponentFromBlock(
+    screen.id,
+    target.parentId,
+    target.index,
+    { key: blockKey, name: blockName ?? blockKey, rootId, nodes },
+    onCreated,
   );
 }
 

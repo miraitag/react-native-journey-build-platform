@@ -8,13 +8,23 @@ import {
   type DragEvent,
   type ReactNode,
 } from 'react';
-import { CircleAlert, Code2, FileCode2, GripVertical, Plus, Trash2 } from 'lucide-react';
+import {
+  ArrowRightLeft,
+  CircleAlert,
+  Code2,
+  FileCode2,
+  GripVertical,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import {
   hookDeclaration,
   hookVariables,
   isEffectUsage,
+  instancesOf,
   isStateHook,
   moveHookTo,
+  moveHookToOwner,
   setterOf,
   removeHook,
   setHookBody,
@@ -30,6 +40,10 @@ import {
   EmptyState,
   IconButton,
   Input,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
   Select,
   Spinner,
   Switch,
@@ -141,6 +155,21 @@ export function LogicPanel({
     );
   const effectOf = (hook: HookUsage) =>
     isEffectUsage(hook) || definitionOf(hook)?.isEffect === true;
+  const component = document.components?.find((candidate) => candidate.id === screen.id);
+  // Where a hook can go: the screens that use this component, or the components this screen uses.
+  const moveTargets = (
+    component
+      ? [...new Set(instancesOf(document, component.id).map((use) => use.screenId))].map((id) =>
+          document.screens.find((candidate) => candidate.id === id),
+        )
+      : [
+          ...new Set(
+            Object.values(screen.nodes).flatMap((node) =>
+              node.kind === 'component' && node.instanceOf ? [node.instanceOf] : [],
+            ),
+          ),
+        ].map((id) => document.components?.find((candidate) => candidate.id === id))
+  ).flatMap((target) => (target ? [{ id: target.id, name: target.name }] : []));
   const add = () => {
     if (!chosen) return;
     onRun(addHookTo(document, screen.id, chosen, focus));
@@ -160,7 +189,9 @@ export function LogicPanel({
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2">
           <p className="min-w-0 truncate text-2xs text-fg-subtle">
-            {i18n.t('editor.logic.forScreen', { screen: screen.name })}
+            {component
+              ? i18n.t('editor.logic.forComponent', { name: screen.name })
+              : i18n.t('editor.logic.forScreen', { screen: screen.name })}
           </p>
           <Button size="sm" variant="ghost" onClick={() => showCode()}>
             <FileCode2 size={13} aria-hidden />
@@ -257,6 +288,7 @@ export function LogicPanel({
                     onDragStart={() => setDrag({ id: hook.id })}
                     onDragEnd={() => setDrag(undefined)}
                     onRun={onRun}
+                    moveTargets={moveTargets}
                   />
                 </li>
               );
@@ -388,6 +420,7 @@ function HookItem({
   onDragStart,
   onDragEnd,
   onRun,
+  moveTargets,
 }: {
   screen: Screen;
   hook: HookUsage;
@@ -408,6 +441,8 @@ function HookItem({
   onDragStart: () => void;
   onDragEnd: () => void;
   onRun: (command: Command) => void;
+  /** Owners this hook can move to; none hides «Mover a…». */
+  moveTargets: readonly { id: string; name: string }[];
 }) {
   const i18n = useT();
   const [editing, setEditing] = useState<string>();
@@ -533,6 +568,33 @@ function HookItem({
           >
             <GripVertical size={12} aria-hidden />
           </span>
+          {moveTargets.length > 0 && (
+            <Menu>
+              <MenuTrigger asChild>
+                <IconButton
+                  size="sm"
+                  label={i18n.t('editor.logic.moveTo', { name: hook.hook })}
+                  icon={<ArrowRightLeft size={13} />}
+                  disabled={disabled}
+                  className={cx(
+                    'focus-visible:opacity-100 data-[state=open]:opacity-100',
+                    !open && 'opacity-0 group-hover/hook:opacity-100',
+                  )}
+                />
+              </MenuTrigger>
+              <MenuContent align="end">
+                {moveTargets.map((target) => (
+                  <MenuItem
+                    key={target.id}
+                    // A refused move (RNJB-603) is reported by `onRun`.
+                    onSelect={() => onRun(moveHookToOwner(screen.id, hook.id, target.id))}
+                  >
+                    {target.name}
+                  </MenuItem>
+                ))}
+              </MenuContent>
+            </Menu>
+          )}
           <IconButton
             size="sm"
             label={i18n.t('editor.logic.remove', { name: hook.hook })}

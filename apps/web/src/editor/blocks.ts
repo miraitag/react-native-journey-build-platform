@@ -61,9 +61,10 @@ export function blockFromFragment(
 }
 
 /** What dragging or adding a block inserts: its root decides where it may go. */
-export function draggedOfBlock(block: Block): DraggedComponent {
+export function draggedOfBlock(block: Block, key?: string): DraggedComponent {
   const root = block.nodes[block.rootId];
   return {
+    ...(key ? { blockKey: key, blockName: block.name } : {}),
     package: root?.kind === 'component' ? root.ref.package : '',
     component: root?.kind === 'component' ? root.ref.component : '',
     block: {

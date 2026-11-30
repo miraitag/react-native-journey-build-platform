@@ -74,3 +74,62 @@ test('a selection becomes a component, its prop is set on the instance, and it d
   ).toBeVisible();
   await expect(frame.getByText('Hola').first()).toBeVisible();
 });
+
+test('a block dropped twice is one component, its hook moves there and its code shows', async ({
+  page,
+}) => {
+  await page.goto('/');
+  // Mini 19 uses the exporting profile.
+  await page.getByRole('button', { name: 'Abrir Mini 19' }).first().click();
+  await page
+    .getByRole('tabpanel', { name: 'Pantallas' })
+    .getByRole('button', { name: /^Inicio/ })
+    .click();
+  await page.getByRole('tab', { name: 'Catálogo' }).click();
+  await page.getByRole('button', { name: /extraer/i }).click();
+  await page.getByRole('button', { name: 'Añadir Chip a la pantalla' }).click();
+
+  // Save the Chip as a block, then add the block twice.
+  await page.getByRole('tab', { name: 'Capas' }).click();
+  await page
+    .getByRole('list', { name: /^Árbol de nodos/ })
+    .getByRole('button', { name: 'Chip', exact: true })
+    .click();
+  await page.getByRole('tab', { name: 'Bloques' }).click();
+  const panel = page.getByRole('tabpanel', { name: 'Bloques' });
+  const name = `Oferta${Date.now()}`;
+  await panel.getByRole('textbox', { name: 'Nombre del bloque' }).fill(name);
+  await panel.getByRole('button', { name: 'Guardar como bloque' }).click();
+  await expect(page.getByText(`Bloque «${name}» guardado`)).toBeVisible();
+  const add = panel.getByRole('button', { name: `Añadir ${name} a la pantalla` });
+  await add.click();
+  await add.click();
+  const board = page.getByRole('region', { name: 'Lienzo del journey' });
+  await expect(
+    board.getByRole('button', { name: new RegExp(`^◇ ${name} · 2 usos$`) }),
+  ).toBeVisible();
+  await expect(board.getByRole('button', { name: /^◇ / })).toHaveCount(1);
+
+  // A useState added to the screen moves to the component.
+  await page.getByRole('tab', { name: 'Hooks' }).click();
+  const hooks = page.getByRole('tabpanel', { name: 'Hooks' });
+  await hooks.getByRole('searchbox').fill('useState');
+  await hooks.getByRole('button', { name: 'Añadir useState a Inicio' }).click();
+  const logic = page.getByRole('tabpanel', { name: 'Lógica' });
+  await expect(logic.getByText('Hooks de la pantalla Inicio')).toBeVisible();
+  await logic.getByRole('button', { name: 'Mover useState a…' }).click();
+  await page.getByRole('menuitem', { name: name }).click();
+  await expect(logic.getByRole('group', { name: 'useState' })).toHaveCount(0);
+
+  // Its code is in the component's tab of «Ver código».
+  await logic.getByRole('button', { name: 'Ver código de la pantalla' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Código de «Inicio»' });
+  await dialog.getByRole('radio', { name: new RegExp(`^${name}$`, 'i') }).click();
+  await expect(dialog.getByText(/useState\(/)).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Selecting the component's frame shows where its hooks live.
+  await board.getByRole('button', { name: /^◇ / }).click();
+  await expect(logic.getByText(`Hooks del componente ${name}`, { exact: false })).toBeVisible();
+  await expect(logic.getByRole('group', { name: 'useState' })).toBeVisible();
+});
