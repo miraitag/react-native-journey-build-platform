@@ -156,7 +156,7 @@ describe('emitProject', () => {
     const text = (suffix: string): string =>
       Object.entries(files).find(([path]) => path.endsWith(suffix))?.[1] ?? '';
     expect(text('.screen.tsx')).toContain('title={strings.title}');
-    expect(text('.screen.tsx')).toContain('onPress={handlers.submit}');
+    expect(text('.screen.tsx')).toContain('onPress={submit}');
     expect(text('.screen.tsx')).toContain('paddingLeft: 8');
     expect(text('.screen.tsx')).toContain('StyleSheet.create');
     expect(text('.screen.tsx')).not.toContain('style={{');
@@ -224,6 +224,7 @@ describe('screen wiring', () => {
             ok: leaf('ok', 'Switch', {}),
             echo: leaf('echo', 'Text', {
               children: { type: 'binding', source: 'form', path: 'email' },
+              onPress: { type: 'binding', source: 'handler', path: 'load' },
             }),
           },
           logic: {
@@ -263,8 +264,8 @@ describe('screen wiring', () => {
     const { files } = emitProject(wired, defaultProfile);
     const screenFile =
       Object.entries(files).find(([path]) => path.endsWith('inicio.screen.tsx'))?.[1] ?? '';
-    // The form and the hooks are built in the screen; nothing here comes from the view model.
-    expect(screenFile).toContain('  useInicioScreenViewModel();');
+    // The form and the hooks are built in the screen; the view model only gives its actions.
+    expect(screenFile).toContain('  const { load } = useInicioScreenViewModel();');
     expect(screenFile).toMatch(/const form = useForm<\w+FormFields>\(\{/);
     expect(screenFile).toContain('<Text>{windowdimensionsResult.width}</Text>');
     expect(screenFile).toContain("import { Controller, useForm } from 'react-hook-form';");
@@ -326,7 +327,7 @@ describe('screen wiring', () => {
           id: 'fx',
           hook: 'useEffect',
           bindings: {},
-          body: { language: 'ts', source: 'handlers.load();', imports: [] },
+          body: { language: 'ts', source: 'load();', imports: [] },
         },
         {
           ...hookBase,
@@ -336,7 +337,7 @@ describe('screen wiring', () => {
         },
       ],
     }).screen;
-    expect(read).toMatch(/const \{ handlers, uiState \} = use\w+ScreenViewModel\(\);/);
+    expect(read).toMatch(/const \{ load, uiState \} = use\w+ScreenViewModel\(\);/);
     expect(read.indexOf('ScreenViewModel()')).toBeLessThan(read.indexOf('useMemo('));
     // logic blocks travel with the hooks.
     const blocked = withHooks({
@@ -358,6 +359,87 @@ describe('screen wiring', () => {
     expect(emitProject({ ...wired, forms: [] }, defaultProfile).missing).toEqual([
       { kind: 'form', screen: 'Inicio', name: 'form.watch' },
     ]);
+  });
+});
+
+describe('navigation and actions', () => {
+  const withPress = (path: string, params = false) => {
+    const doc0 = params
+      ? {
+          ...doc,
+          connections: doc.connections.map((c) => ({
+            ...c,
+            params: [{ name: 'id', type: 'string' }],
+          })),
+        }
+      : doc;
+    const first = doc0.screens[0] as RnjbDocument['screens'][number];
+    const root = first.nodes[first.rootId] as Extract<
+      RnjbDocument['screens'][number]['nodes'][string],
+      { kind: 'component' }
+    >;
+    const edited = {
+      ...doc0,
+      screens: [
+        {
+          ...first,
+          logic: {
+            ...first.logic,
+            hooks: [
+              {
+                id: 'fx',
+                hook: 'useEffect',
+                library: 'react',
+                version: '*',
+                bindings: {},
+                dependencies: [],
+                body: { language: 'ts' as const, source: 'goToDetalle();', imports: [] },
+              },
+            ],
+          },
+          nodes: {
+            ...first.nodes,
+            [first.rootId]: {
+              ...root,
+              props: { onPress: { type: 'binding', source: 'handler', path } },
+            },
+          },
+        },
+        ...doc0.screens.slice(1),
+      ],
+    } as RnjbDocument;
+    const out = emitProject(edited, defaultProfile).files;
+    const pick = (end: string) => Object.entries(out).find(([p]) => p.endsWith(end))?.[1] ?? '';
+    return {
+      viewModel: pick('inicio.view-model.ts'),
+      screenFile: pick('inicio.screen.tsx'),
+      detail: pick('detalle.screen.tsx'),
+    };
+  };
+
+  it('navigation lives only in the screen', () => {
+    const { viewModel, screenFile } = withPress('goToDetalle');
+    expect(viewModel).not.toContain('@react-navigation');
+    expect(viewModel).not.toContain('goToDetalle');
+    expect(screenFile).toContain('const navigation = useNavigation<NativeStackNavigationProp<');
+    expect(screenFile).toContain("const goToDetalle = () => navigation.navigate('Detalle');");
+    expect(screenFile).toContain('onPress={goToDetalle}');
+    expect(screenFile.indexOf('const goToDetalle')).toBeLessThan(screenFile.indexOf('useEffect('));
+  });
+
+  it('routes with params are typed in the screen', () => {
+    const { screenFile, detail } = withPress('goToDetalle', true);
+    expect(screenFile).toContain('const goToDetalle = (nextParams: RouteProp<');
+    expect(screenFile).toContain("navigation.navigate('Detalle', nextParams);");
+    expect(detail).toContain('const { params: routeParams } = useRoute<');
+  });
+
+  it('view model actions are returned one by one', () => {
+    const { viewModel, screenFile } = withPress('onConfirm');
+    expect(viewModel).not.toContain('const handlers');
+    expect(viewModel).toMatch(/return \{[^}]*\bonConfirm\b[^}]*\}/);
+    expect(screenFile).toMatch(/const \{[^}]*\bonConfirm\b[^}]*\} = useInicioScreenViewModel\(\);/);
+    expect(screenFile).toContain('onPress={onConfirm}');
   });
 });
 

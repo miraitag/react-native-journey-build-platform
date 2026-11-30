@@ -64,10 +64,15 @@ export function JourneyBasicoNavigator() {
 }
 ",
   "src/private/presentation/screens/detalle/detalle.screen.tsx": "import { useDetalleScreenViewModel } from './detalle.view-model';
+import { useNavigation } from '@react-navigation/native';
 import { StyleSheet, View } from 'react-native';
+import type { JourneyBasicoParams } from '../../navigation/journey-basico.navigator';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 export function DetalleScreen() {
   useDetalleScreenViewModel();
+  const navigation = useNavigation<NativeStackNavigationProp<JourneyBasicoParams>>();
+  const goToResultado = () => navigation.navigate('Resultado');
 
   return (
     <View style={styles.view} />
@@ -84,27 +89,25 @@ export interface DetalleUiState {
   status: DetalleUiStatus;
 }
 ",
-  "src/private/presentation/screens/detalle/detalle.view-model.ts": "import { useNavigation } from '@react-navigation/native';
-import { useState } from 'react';
-import type { JourneyBasicoParams } from '../../navigation/journey-basico.navigator';
+  "src/private/presentation/screens/detalle/detalle.view-model.ts": "import { useState } from 'react';
 import type { DetalleUiState } from './detalle.ui-state';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 export function useDetalleScreenViewModel() {
-  const navigation = useNavigation<NativeStackNavigationProp<JourneyBasicoParams>>();
   const [uiState] = useState<DetalleUiState>({ status: 'loading' });
-  const handlers = {
-    goToResultado: () => navigation.navigate('Resultado'),
-  };
 
-  return { handlers, uiState };
+  return { uiState };
 }
 ",
   "src/private/presentation/screens/inicio/inicio.screen.tsx": "import { useInicioScreenViewModel } from './inicio.view-model';
+import { useNavigation } from '@react-navigation/native';
 import { StyleSheet, View } from 'react-native';
+import type { JourneyBasicoParams } from '../../navigation/journey-basico.navigator';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 export function InicioScreen() {
   useInicioScreenViewModel();
+  const navigation = useNavigation<NativeStackNavigationProp<JourneyBasicoParams>>();
+  const goToDetalle = () => navigation.navigate('Detalle');
 
   return (
     <View style={styles.view} />
@@ -121,20 +124,13 @@ export interface InicioUiState {
   status: InicioUiStatus;
 }
 ",
-  "src/private/presentation/screens/inicio/inicio.view-model.ts": "import { useNavigation } from '@react-navigation/native';
-import { useState } from 'react';
-import type { JourneyBasicoParams } from '../../navigation/journey-basico.navigator';
+  "src/private/presentation/screens/inicio/inicio.view-model.ts": "import { useState } from 'react';
 import type { InicioUiState } from './inicio.ui-state';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 export function useInicioScreenViewModel() {
-  const navigation = useNavigation<NativeStackNavigationProp<JourneyBasicoParams>>();
   const [uiState] = useState<InicioUiState>({ status: 'loading' });
-  const handlers = {
-    goToDetalle: () => navigation.navigate('Detalle'),
-  };
 
-  return { handlers, uiState };
+  return { uiState };
 }
 ",
   "src/private/presentation/screens/resultado/resultado.screen.tsx": "import { useResultadoScreenViewModel } from './resultado.view-model';
@@ -163,11 +159,8 @@ import type { ResultadoUiState } from './resultado.ui-state';
 
 export function useResultadoScreenViewModel() {
   const [uiState] = useState<ResultadoUiState>({ status: 'loading' });
-  const handlers = {
 
-  };
-
-  return { handlers, uiState };
+  return { uiState };
 }
 ",
   "src/private/values/strings.ts": "export const strings = {} as const;

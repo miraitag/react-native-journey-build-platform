@@ -131,6 +131,9 @@ function propValue(expr: ts.Expression): PropValue {
       source: 'form',
       path: (expr.arguments[0] as ts.StringLiteralLike).text,
     };
+  // shortcut: a bare `goTo…`/`on…` identifier is an action; others stay code. Upgrade by reading the view model destructure.
+  if (ts.isIdentifier(expr) && /^(goTo|on)[A-Z]/.test(expr.text))
+    return { type: 'binding', source: 'handler', path: expr.text };
   const path = chain(expr);
   if (path && path.length >= 2) {
     const [root, ...rest] = path as [string, ...string[]];
@@ -506,9 +509,9 @@ export function parseProject(
 
     // Connections come from `goTo<Route>` handlers; the node bound to one triggers it.
     const vmPath = `${dir}/${slug}${suffix.viewModel}`;
-    if (files[vmPath] !== undefined) {
-      kept.add(vmPath);
-      for (const [, route] of (files[vmPath] as string).matchAll(/\bgoTo(\w+)\s*:/g)) {
+    if (files[vmPath] !== undefined) kept.add(vmPath);
+    if (files[path] !== undefined) {
+      for (const [, route] of (files[path] as string).matchAll(/\bconst goTo(\w+)\s*=/g)) {
         const target = byPascal.get(route as string);
         if (!target) continue;
         const trigger = Object.values(nodes).find(

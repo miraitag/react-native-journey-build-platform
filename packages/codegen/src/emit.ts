@@ -204,7 +204,6 @@ function styleOf(node: ComponentNode, imports: Imports): string[] {
 const BINDING_ROOTS = {
   uiState: 'uiState',
   form: 'form',
-  handler: 'handlers',
   param: 'routeParams',
 } as const;
 
@@ -238,8 +237,10 @@ function propOf(name: string, value: PropValue, imports: Imports): string {
       return attrString(name, value.name);
     case 'binding':
       // react-hook-form exposes a field's value through `watch`, not as a property of the form.
-      return value.source === 'form'
-        ? `${name}={form.watch(${q(value.path)})}`
+      if (value.source === 'form') return `${name}={form.watch(${q(value.path)})}`;
+      // A handler is a local `goTo` of the screen or an action it reads from the view model.
+      return value.source === 'handler'
+        ? `${name}={${value.path}}`
         : `${name}={${access(BINDING_ROOTS[value.source], value.path)}}`;
     case 'expression':
       return `${name}={${value.code}}`;
@@ -386,8 +387,8 @@ function usesFormRoot(screen: Screen): boolean {
 }
 
 /**
- * What the screen's JSX reads from its view model: binding roots (`uiState`, `handlers`,
- * `routeParams`), and any name the view model exposes
+ * What the screen's JSX reads from its view model: binding roots (`uiState`, the actions it
+ * binds), and any name the view model exposes
  * (a hook result such as `cartResult`) that an expression or a code node mentions.
  */
 function rootsUsed(screen: Screen, exposed: readonly string[]): string[] {
@@ -399,8 +400,10 @@ function rootsUsed(screen: Screen, exposed: readonly string[]): string[] {
       continue;
     }
     for (const value of Object.values(node.props)) {
-      if (value.type === 'binding') roots.add(BINDING_ROOTS[value.source]);
-      else if (value.type === 'expression') code.push(value.code);
+      if (value.type === 'binding') {
+        if (value.source === 'uiState') roots.add('uiState');
+        else if (value.source === 'handler' && exposed.includes(value.path)) roots.add(value.path);
+      } else if (value.type === 'expression') code.push(value.code);
     }
   }
   // Hooks and logic blocks live in the screen too: they read the view model the same way.
@@ -522,6 +525,20 @@ interface RouteInfo {
   paramsType: string;
 }
 
+/** The screen's outgoing navigation: one `goTo<Route>` function per connection. */
+function goToOf(doc: RnjbDocument, screen: Screen, route: RouteInfo) {
+  return doc.connections
+    .filter((connection) => connection.fromScreenId === screen.id)
+    .map((connection) => {
+      const target = route.routes.get(connection.toScreenId) ?? 'Screen';
+      return {
+        method: `goTo${target}`,
+        target,
+        params: route.withParams.has(connection.toScreenId),
+      };
+    });
+}
+
 function emitViewModel(
   doc: RnjbDocument,
   screen: Screen,
@@ -533,64 +550,19 @@ function emitViewModel(
 ): string {
   const routeName = route.routes.get(screen.id) as string;
   const imports = new Imports(paths.viewModel, layout);
-  const setupLines: string[] = [];
-  const returned = ['handlers', 'uiState'];
+  const goTo = goToOf(doc, screen, route);
 
   imports.add('react', 'useState');
   imports.local(paths.uiState, `${routeName}UiState`, true);
-
-  const goTo = doc.connections
-    .filter((connection) => connection.fromScreenId === screen.id)
-    .map((connection) => {
-      const target = route.routes.get(connection.toScreenId) ?? 'Screen';
-      return {
-        method: `goTo${target}`,
-        target,
-        params: route.withParams.has(connection.toScreenId),
-      };
-    });
-  if (goTo.length > 0 || route.withParams.has(screen.id)) {
-    imports.local(paths.navigator, route.paramsType, true);
-  }
-  if (goTo.length > 0) {
-    imports.add('@react-navigation/native', 'useNavigation');
-    imports.addType('@react-navigation/native-stack', 'NativeStackNavigationProp');
-    setupLines.push(
-      `  const navigation = useNavigation<NativeStackNavigationProp<${route.paramsType}>>();`,
-    );
-  }
-  if (route.withParams.has(screen.id)) {
-    imports.add('@react-navigation/native', 'useRoute');
-    imports.addType('@react-navigation/native', 'RouteProp');
-    setupLines.push(
-      `  const { params: routeParams } = useRoute<RouteProp<${route.paramsType}, ${q(routeName)}>>();`,
-    );
-    returned.push('routeParams');
-  }
-  setupLines.push(
-    `  const [uiState] = useState<${routeName}UiState>({ status: ${q(screen.states[0]?.name ?? 'success')} });`,
+  const actions = handlerNames(screen).filter(
+    (name) => !goTo.some((entry) => entry.method === name),
   );
-
-  const handlerLines = [
-    ...handlerNames(screen)
-      .filter((name) => !goTo.some((entry) => entry.method === name))
-      .map((name) => `    ${keyOf(name)}: () => undefined,`),
-    ...goTo.map((entry) =>
-      entry.params
-        ? `    ${entry.method}: (nextParams: RouteProp<${route.paramsType}, ${q(entry.target)}>['params']) =>\n      navigation.navigate(${q(entry.target)}, nextParams),`
-        : `    ${entry.method}: () => navigation.navigate(${q(entry.target)}),`,
-    ),
-  ].sort(byName);
-  if (goTo.some((entry) => entry.params)) imports.addType('@react-navigation/native', 'RouteProp');
-
+  const returned = [...actions, 'uiState'].sort(byName);
   exposed.push(...returned);
   return `${imports.render()}export function use${routeName}ScreenViewModel() {
-${setupLines.join('\n')}
-  const handlers = {
-${handlerLines.join('\n')}
-  };
-
-  return { ${returned.sort(byName).join(', ')} };
+  const [uiState] = useState<${routeName}UiState>({ status: ${q(screen.states[0]?.name ?? 'success')} });
+${actions.map((name) => `  const ${name} = () => undefined;`).join('\n')}${actions.length > 0 ? '\n' : ''}
+  return { ${returned.join(', ')} };
 }
 `;
 }
@@ -609,6 +581,7 @@ function emitScreen(
   layout: Layout,
   exposed: readonly string[],
   libraries: readonly LibraryPack[],
+  route: RouteInfo,
 ): string {
   const imports = new Imports(paths.screen, layout);
   const styles = new StyleSheetEntries();
@@ -633,6 +606,31 @@ function emitScreen(
   if (!form && (fields.size > 0 || usesFormRoot(screen)))
     missing.push({ kind: 'form', screen: screen.name, name: 'form.watch' });
   const setupLines: string[] = [];
+  const routeName = route.routes.get(screen.id) as string;
+  const goTo = goToOf(doc, screen, route);
+  if (goTo.length > 0 || route.withParams.has(screen.id))
+    imports.local(paths.navigator, route.paramsType, true);
+  if (goTo.length > 0) {
+    imports.add('@react-navigation/native', 'useNavigation');
+    imports.addType('@react-navigation/native-stack', 'NativeStackNavigationProp');
+    setupLines.push(
+      `  const navigation = useNavigation<NativeStackNavigationProp<${route.paramsType}>>();`,
+    );
+  }
+  if (route.withParams.has(screen.id)) {
+    imports.add('@react-navigation/native', 'useRoute');
+    imports.addType('@react-navigation/native', 'RouteProp');
+    setupLines.push(
+      `  const { params: routeParams } = useRoute<RouteProp<${route.paramsType}, ${q(routeName)}>>();`,
+    );
+  }
+  if (goTo.some((entry) => entry.params)) imports.addType('@react-navigation/native', 'RouteProp');
+  for (const entry of goTo)
+    setupLines.push(
+      entry.params
+        ? `  const ${entry.method} = (nextParams: RouteProp<${route.paramsType}, ${q(entry.target)}>['params']) =>\n    navigation.navigate(${q(entry.target)}, nextParams);`
+        : `  const ${entry.method} = () => navigation.navigate(${q(entry.target)});`,
+    );
   if (form) {
     const camel = toCamelCase(slugOf(form.name));
     const fieldsType = `${formNameOf(form.name)}FormFields`;
@@ -962,6 +960,7 @@ export function emitProject(
       layout,
       exposed,
       options.libraries ?? [],
+      route,
     );
     files[paths.uiState] = emitUiState(screen, pascal);
     const schema = emitSchema(doc, screen, paths, layout);
