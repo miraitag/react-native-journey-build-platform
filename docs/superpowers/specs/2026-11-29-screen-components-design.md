@@ -97,6 +97,10 @@ El usuario eligió A.
 
 **Modelo (core + document-schema)**
 
+> Implementado (plan 2026-11-30) con `ComponentNode.instanceOf` en lugar de `InstanceNode`, y
+> `{ type: 'binding', source: 'prop', path }` en lugar de `{ type: 'prop' }`: mismo comportamiento,
+> menos código tocado. El componente tiene la forma de una pantalla (`rootId`, `nodes`, `logic`).
+
 ```ts
 interface JourneyComponent {
   id: string;
