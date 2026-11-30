@@ -169,6 +169,7 @@ function LoadedEditor({ tab, document }: { tab: DocumentTab; document: RnjbDocum
                 item,
                 targetNodeId,
                 (nodeId) => onSelect(screen.id, nodeId),
+                position,
               )
             : undefined;
           if (linked) return run(linked);

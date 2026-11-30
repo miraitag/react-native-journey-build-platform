@@ -139,6 +139,7 @@ export function insertLinkedBlockCommand(
   item: DraggedComponent,
   targetNodeId: string | undefined,
   onCreated?: (nodeId: string) => void,
+  position?: DropPosition,
 ): Command | undefined {
   const { block, blockKey, blockName } = item;
   const rootId = block?.rootIds[0];
@@ -146,7 +147,14 @@ export function insertLinkedBlockCommand(
   const nodes = block.nodes as Record<string, DocumentNode>;
   if (Object.values(nodes).some((node) => node.kind === 'component' && node.instanceOf))
     return undefined;
-  const target = planInsertion(screen, packs, item, targetNodeId);
+  // As a single node of the block's root component: it lands before, after or inside the target.
+  const target = planInsertion(
+    screen,
+    packs,
+    { ...item, block: undefined },
+    targetNodeId,
+    position,
+  );
   if (!target || target.slot) return undefined;
   return insertComponentFromBlock(
     screen.id,
