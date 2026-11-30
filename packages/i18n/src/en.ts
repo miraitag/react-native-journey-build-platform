@@ -114,6 +114,7 @@ export const en: Messages = {
         strings: 'texts',
         assets: 'assets',
         categories: 'categories',
+        components: 'components',
       },
       replaceBlocked:
         'The copy has local changes, so it cannot be replaced. Compare it or keep yours.',

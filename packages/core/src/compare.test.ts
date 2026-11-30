@@ -32,6 +32,28 @@ describe('compareDocuments', () => {
   const withScreen = (doc: RnjbDocument, name: string) =>
     applyCommand(doc, addScreen({ name, root, position: { x: 0, y: 0 } }), ctx).document;
 
+  it('a copy that differs only in components is not the same content', () => {
+    const doc = withScreen(base(), 'A');
+    const other: RnjbDocument = {
+      ...doc,
+      components: [
+        {
+          id: 'c1',
+          name: 'Card',
+          rootId: 'r',
+          nodes: {},
+          logic: { hooks: [], blocks: [] },
+          props: [],
+        },
+      ],
+    };
+    const result = compareDocuments(doc, other);
+    expect(result.sections).toEqual(['components']);
+    expect(result.identical).toBe(false);
+    // No components and an empty list are the same thing.
+    expect(compareDocuments(doc, { ...doc, components: [] }).identical).toBe(true);
+  });
+
   it('is identical to itself and ignores key order', () => {
     const doc = withScreen(base(), 'A');
     expect(compareDocuments(doc, JSON.parse(JSON.stringify(doc))).identical).toBe(true);

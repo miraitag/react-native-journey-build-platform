@@ -118,6 +118,7 @@ export const es = {
         strings: 'textos',
         assets: 'recursos',
         categories: 'categorías',
+        components: 'componentes',
       },
       replaceBlocked:
         'La copia tiene cambios locales: no se puede reemplazar. Compárala o conserva la tuya.',

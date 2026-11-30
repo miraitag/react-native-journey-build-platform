@@ -1,7 +1,15 @@
 import type { RnjbDocument } from './entities.ts';
 
 export type ComparedSection =
-  'name' | 'profile' | 'libraries' | 'forms' | 'data' | 'strings' | 'assets' | 'categories';
+  | 'name'
+  | 'profile'
+  | 'libraries'
+  | 'forms'
+  | 'data'
+  | 'strings'
+  | 'assets'
+  | 'categories'
+  | 'components';
 
 export interface DocumentComparison {
   /** Screen names; screens are matched by id. */
@@ -61,6 +69,7 @@ export function compareDocuments(local: RnjbDocument, remote: RnjbDocument): Doc
     ['strings', local.strings, remote.strings],
     ['assets', local.assets, remote.assets],
     ['categories', local.categories, remote.categories],
+    ['components', local.components ?? [], remote.components ?? []],
   ];
   const sections = candidates
     .filter(([, mine, theirs]) => stable(mine) !== stable(theirs))
