@@ -23,7 +23,7 @@ test('a selection becomes a component, its prop is set on the instance, and it d
   await page.getByRole('menuitem', { name: 'Crear componente' }).click();
   const naming = page.getByRole('dialog', { name: 'Crear componente' });
   await naming.getByRole('textbox', { name: 'Nombre del componente' }).fill('OfferCard');
-  await naming.getByRole('button', { name: 'Crear' }).click();
+  await naming.getByRole('textbox', { name: 'Nombre del componente' }).press('Enter');
   const label = board.getByRole('button', { name: '◇ OfferCard · 1 uso' });
   await expect(label).toBeVisible();
 

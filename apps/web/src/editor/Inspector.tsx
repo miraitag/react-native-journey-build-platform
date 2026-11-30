@@ -335,7 +335,7 @@ export function Inspector({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="relative border-b border-line-subtle px-3 py-2.5 pr-11">
+      <header className="relative border-b border-line-subtle px-3 py-2.5 pr-[4.5rem]">
         {editable && isScreen && node.id !== screen.rootId && (
           <Menu>
             <MenuTrigger asChild>

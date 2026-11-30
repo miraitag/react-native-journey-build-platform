@@ -37,30 +37,37 @@ function NameForm({ request, onDone }: { request: ComponentRequest; onDone: () =
   const label = i18n.t(
     request.kind === 'create' ? 'editor.components.name' : 'editor.components.propName',
   );
-  const confirm = () => {
+  const confirm = (typed: string) => {
     const done =
       request.kind === 'create'
-        ? confirmCreateComponent(request.tabId, request.screenId, request.ids, name.trim())
+        ? confirmCreateComponent(request.tabId, request.screenId, request.ids, typed.trim())
         : confirmExposeProp(
             request.tabId,
             request.componentId,
             request.nodeId,
             request.propName,
-            name.trim(),
+            typed.trim(),
           );
     if (done) onDone();
   };
   return (
-    <div className="flex flex-col gap-4 px-5 pb-5">
+    <form
+      className="flex flex-col gap-4 px-5 pb-5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        // Enter commits the field in the same event, so read what is typed, not the state.
+        confirm(event.currentTarget.querySelector('input')?.value ?? name);
+      }}
+    >
       <CommitInput mono label={label} value={name} onCommit={setName} />
       <div className="flex justify-end gap-2">
-        <Button variant="ghost" onClick={onDone}>
+        <Button variant="ghost" type="button" onClick={onDone}>
           {i18n.t('common.cancel')}
         </Button>
-        <Button variant="primary" onClick={confirm}>
+        <Button variant="primary" type="submit">
           {i18n.t('editor.components.confirm')}
         </Button>
       </div>
-    </div>
+    </form>
   );
 }
