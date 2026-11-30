@@ -162,10 +162,10 @@ describe('emitProject', () => {
     expect(text('.screen.tsx')).not.toContain('style={{');
     expect(text('inicio.schema.ts')).toContain('createYupSchema<');
     expect(text('inicio.schema.ts')).toContain('yup.string().email().required(strings');
-    expect(text('.view-model.ts')).toContain('useForm<');
-    expect(text('.view-model.ts')).toContain("import { useQuery } from '@tanstack/react-query'");
-    expect(text('.view-model.ts')).toContain('const queryResult2 = useQuery();');
-    expect(text('.view-model.ts')).toContain('}, [queryResult2]);');
+    expect(text('.screen.tsx')).toContain('useForm<');
+    expect(text('.screen.tsx')).toContain("import { useQuery } from '@tanstack/react-query'");
+    expect(text('.screen.tsx')).toContain('const queryResult2 = useQuery();');
+    expect(text('.screen.tsx')).toContain('}, [queryResult2]);');
     expect(files['src/private/domain/model/user.domain-model.ts']).toContain(
       'interface UserDomainModel',
     );
@@ -263,11 +263,11 @@ describe('screen wiring', () => {
     const { files } = emitProject(wired, defaultProfile);
     const screenFile =
       Object.entries(files).find(([path]) => path.endsWith('inicio.screen.tsx'))?.[1] ?? '';
-    expect(screenFile).toContain(
-      'const { form, windowdimensionsResult } = useInicioScreenViewModel();',
-    );
+    // The form and the hooks are built in the screen; nothing here comes from the view model.
+    expect(screenFile).toContain('  useInicioScreenViewModel();');
+    expect(screenFile).toMatch(/const form = useForm<\w+FormFields>\(\{/);
     expect(screenFile).toContain('<Text>{windowdimensionsResult.width}</Text>');
-    expect(screenFile).toContain("import { Controller } from 'react-hook-form';");
+    expect(screenFile).toContain("import { Controller, useForm } from 'react-hook-form';");
     expect(screenFile).toContain("name='email'");
     expect(screenFile).toContain(
       '<TextInput onBlur={field.onBlur} onChangeText={field.onChange} placeholder="Email" value={field.value} />',
@@ -277,11 +277,13 @@ describe('screen wiring', () => {
     const viewModel =
       Object.entries(files).find(([path]) => path.endsWith('inicio.view-model.ts'))?.[1] ?? '';
     // An effect with no code yet is still an effect, never a value.
-    expect(viewModel).toContain('useEffect(() => {}, [windowdimensionsResult]);');
-    expect(viewModel).not.toContain('effectResult');
-    // A state hook reads as it is written by hand, and both halves reach the screen.
-    expect(viewModel).toContain('const [count, setCount] = useState(0);');
-    expect(viewModel).toMatch(/return \{[^}]*\bcount, [^}]*setCount\b/);
+    expect(screenFile).toContain('useEffect(() => {}, [windowdimensionsResult]);');
+    expect(screenFile).not.toContain('effectResult');
+    // A state hook reads as it is written by hand.
+    expect(screenFile).toContain('const [count, setCount] = useState(0);');
+    expect(viewModel).not.toContain('useState(0)');
+    expect(viewModel).not.toContain('useForm');
+    expect(viewModel).not.toMatch(/return \{[^}]*\bform\b/);
 
     // A pack's `formBinding` names the props a control takes its field through.
     const libraries = [
@@ -303,6 +305,54 @@ describe('screen wiring', () => {
     expect(custom).toContain(
       '<TextInput errorText={fieldState.error?.message} onTextChange={field.onChange} placeholder="Email" text={field.value} />',
     );
+
+    const withHooks = (logic: Partial<RnjbDocument['screens'][number]['logic']>) => {
+      const first = wired.screens[0] as RnjbDocument['screens'][number];
+      const doc2 = {
+        ...wired,
+        screens: [{ ...first, logic: { ...first.logic, ...logic } }, ...wired.screens.slice(1)],
+      };
+      const out = emitProject(doc2, defaultProfile).files;
+      const pick = (end: string) =>
+        Object.entries(out).find(([path]) => path.endsWith(end))?.[1] ?? '';
+      return { screen: pick('inicio.screen.tsx'), vm: pick('inicio.view-model.ts') };
+    };
+    const hookBase = { library: 'react', version: '*', dependencies: [] };
+    // screen hooks read what they need from the view model.
+    const read = withHooks({
+      hooks: [
+        {
+          ...hookBase,
+          id: 'fx',
+          hook: 'useEffect',
+          bindings: {},
+          body: { language: 'ts', source: 'handlers.load();', imports: [] },
+        },
+        {
+          ...hookBase,
+          id: 'm',
+          hook: 'useMemo',
+          bindings: { factory: '() => uiState.status', deps: '[uiState]' },
+        },
+      ],
+    }).screen;
+    expect(read).toMatch(/const \{ handlers, uiState \} = use\w+ScreenViewModel\(\);/);
+    expect(read.indexOf('ScreenViewModel()')).toBeLessThan(read.indexOf('useMemo('));
+    // logic blocks travel with the hooks.
+    const blocked = withHooks({
+      blocks: [{ language: 'ts', source: 'function track() {}', imports: [] }],
+      hooks: [
+        {
+          ...hookBase,
+          id: 'fx',
+          hook: 'useEffect',
+          bindings: {},
+          body: { language: 'ts', source: 'track();', imports: [] },
+        },
+      ],
+    });
+    expect(blocked.screen).toContain('function track() {}');
+    expect(blocked.vm).not.toContain('function track() {}');
 
     // Without the form, a prop still bound to one of its fields cannot be exported.
     expect(emitProject({ ...wired, forms: [] }, defaultProfile).missing).toEqual([

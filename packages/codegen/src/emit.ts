@@ -1,10 +1,9 @@
 import {
   escapeRegExp,
   hookDeclaration,
+  hookArguments,
   hookVariables,
   isEffectUsage,
-  isStateHook,
-  setterOf,
   CONTENT_STYLE_KEYS,
   isScrollView,
   deriveNames,
@@ -13,7 +12,6 @@ import {
   type CodeBlock,
   type ComponentNode,
   type DocumentNode,
-  type Form,
   type FormField,
   type PropValue,
   type RnjbDocument,
@@ -378,13 +376,22 @@ function emitNode(
   return `${pad}<${open}>\n${children.join('\n')}\n${pad}</${component}>`;
 }
 
+/** Whether a prop is bound to the screen's `form`. */
+function usesFormRoot(screen: Screen): boolean {
+  return Object.values(screen.nodes).some(
+    (node) =>
+      node.kind === 'component' &&
+      Object.values(node.props).some((v) => v.type === 'binding' && v.source === 'form'),
+  );
+}
+
 /**
- * What the screen's JSX reads from its view model: binding roots (`uiState`, `form`, `handlers`,
- * `routeParams`), `form` when a control is bound to a field, and any name the view model exposes
+ * What the screen's JSX reads from its view model: binding roots (`uiState`, `handlers`,
+ * `routeParams`), and any name the view model exposes
  * (a hook result such as `cartResult`) that an expression or a code node mentions.
  */
-function rootsUsed(screen: Screen, exposed: readonly string[], boundFields: boolean): string[] {
-  const roots = new Set<string>(boundFields ? ['form'] : []);
+function rootsUsed(screen: Screen, exposed: readonly string[]): string[] {
+  const roots = new Set<string>();
   const code: string[] = [];
   for (const node of Object.values(screen.nodes)) {
     if (node.kind === 'code') {
@@ -396,10 +403,15 @@ function rootsUsed(screen: Screen, exposed: readonly string[], boundFields: bool
       else if (value.type === 'expression') code.push(value.code);
     }
   }
+  // Hooks and logic blocks live in the screen too: they read the view model the same way.
+  for (const hook of screen.logic.hooks) code.push(...hookArguments(hook), hook.body?.source ?? '');
+  for (const block of screen.logic.blocks) code.push(block.source);
   const text = code.join('\n');
   // Not after a dot: `route.params.count` does not read the hook result `count`.
   for (const name of exposed)
     if (new RegExp(`(?<![\\w$.])${escapeRegExp(name)}\\b`).test(text)) roots.add(name);
+  // The form is built in the screen, never read from the view model.
+  roots.delete('form');
   return [...roots].sort(byName);
 }
 
@@ -513,7 +525,6 @@ interface RouteInfo {
 function emitViewModel(
   doc: RnjbDocument,
   screen: Screen,
-  missing: MissingCodec[],
   paths: ScreenPaths,
   layout: Layout,
   route: RouteInfo,
@@ -522,7 +533,6 @@ function emitViewModel(
 ): string {
   const routeName = route.routes.get(screen.id) as string;
   const imports = new Imports(paths.viewModel, layout);
-  const hookLines: string[] = [];
   const setupLines: string[] = [];
   const returned = ['handlers', 'uiState'];
 
@@ -561,57 +571,6 @@ function emitViewModel(
     `  const [uiState] = useState<${routeName}UiState>({ status: ${q(screen.states[0]?.name ?? 'success')} });`,
   );
 
-  const forms = doc.forms.filter((form) => form.screenId === screen.id);
-  const first = forms[0];
-  if (first) {
-    const camel = toCamelCase(slugOf(first.name));
-    const fieldsType = `${formNameOf(first.name)}FormFields`;
-    imports.add('react-hook-form', 'useForm');
-    imports.add('@hookform/resolvers/yup', 'yupResolver');
-    imports.local(paths.schema, `${camel}Schema`);
-    imports.local(paths.formModel, fieldsType, true);
-    const defaults = sortedFields(first.fields)
-      .filter((field) => field.defaultValue !== undefined)
-      .map((field) => `${keyOf(field.name)}: ${JSON.stringify(field.defaultValue)}`);
-    setupLines.push(
-      `  const form = useForm<${fieldsType}>({`,
-      ...(defaults.length > 0 ? [`    defaultValues: { ${defaults.join(', ')} },`] : []),
-      `    mode: ${q(first.mode ?? 'onTouched')},`,
-      `    resolver: yupResolver(${camel}Schema),`,
-      `  });`,
-    );
-    returned.push('form');
-  }
-
-  const variables = hookVariables(screen);
-  for (const hook of screen.logic.hooks) {
-    if (!hook.hook || !hook.library) {
-      missing.push({ kind: 'hook', screen: screen.name, name: hook.hook || hook.id });
-      continue;
-    }
-    imports.add(hook.library, hook.hook);
-    const variable = variables.get(hook.id) as string;
-    const deps = hook.dependencies
-      .map((id) => variables.get(id))
-      .filter((name) => name !== undefined);
-    if (isEffectUsage(hook)) {
-      if (hook.body) blockImports(imports, hook.body);
-      const body = (hook.body?.source ?? '')
-        .split('\n')
-        .filter((line) => line.trim() !== '')
-        .map((line) => `    ${line}`)
-        .join('\n');
-      hookLines.push(
-        body
-          ? `  ${hook.hook}(() => {\n${body}\n  }, [${deps.join(', ')}]);`
-          : `  ${hook.hook}(() => {}, [${deps.join(', ')}]);`,
-      );
-    } else {
-      hookLines.push(`  ${hookDeclaration(hook, variable)}`);
-      returned.push(variable, ...(isStateHook(hook) ? [setterOf(variable)] : []));
-    }
-  }
-
   const handlerLines = [
     ...handlerNames(screen)
       .filter((name) => !goTo.some((entry) => entry.method === name))
@@ -623,15 +582,11 @@ function emitViewModel(
     ),
   ].sort(byName);
   if (goTo.some((entry) => entry.params)) imports.addType('@react-navigation/native', 'RouteProp');
-  const blocks = screen.logic.blocks.map((block) => {
-    blockImports(imports, block);
-    return block.source;
-  });
 
   exposed.push(...returned);
-  return `${imports.render()}${blocks.length > 0 ? `${blocks.join('\n\n')}\n\n` : ''}export function use${routeName}ScreenViewModel() {
+  return `${imports.render()}export function use${routeName}ScreenViewModel() {
 ${setupLines.join('\n')}
-${hookLines.join('\n')}${hookLines.length > 0 ? '\n' : ''}  const handlers = {
+  const handlers = {
 ${handlerLines.join('\n')}
   };
 
@@ -646,17 +601,18 @@ function emitUiState(screen: Screen, pascal: string): string {
 }
 
 function emitScreen(
+  doc: RnjbDocument,
   screen: Screen,
   pascal: string,
   missing: MissingCodec[],
   paths: ScreenPaths,
   layout: Layout,
   exposed: readonly string[],
-  form: Form | undefined,
   libraries: readonly LibraryPack[],
 ): string {
   const imports = new Imports(paths.screen, layout);
   const styles = new StyleSheetEntries();
+  const form = doc.forms.find((candidate) => candidate.screenId === screen.id);
   imports.local(paths.viewModel, `use${pascal}ScreenViewModel`);
   // Only the view model's form exists at runtime: its fields are the ones a control can bind.
   const fields = new Map<string, BoundField>();
@@ -672,10 +628,59 @@ function emitScreen(
     fields.set(node.id, { field, binding: manifest?.formBinding });
   }
   const body = emitNode(screen, screen.rootId, imports, styles, missing, 2, fields);
-  const roots = rootsUsed(screen, exposed, fields.size > 0);
+  const roots = rootsUsed(screen, exposed);
   // A prop bound to a field of a form the screen no longer has would read an undefined `form`.
-  if (!form && roots.includes('form'))
+  if (!form && (fields.size > 0 || usesFormRoot(screen)))
     missing.push({ kind: 'form', screen: screen.name, name: 'form.watch' });
+  const setupLines: string[] = [];
+  if (form) {
+    const camel = toCamelCase(slugOf(form.name));
+    const fieldsType = `${formNameOf(form.name)}FormFields`;
+    imports.add('react-hook-form', 'useForm');
+    imports.add('@hookform/resolvers/yup', 'yupResolver');
+    imports.local(paths.schema, `${camel}Schema`);
+    imports.local(paths.formModel, fieldsType, true);
+    const defaults = sortedFields(form.fields)
+      .filter((field) => field.defaultValue !== undefined)
+      .map((field) => `${keyOf(field.name)}: ${JSON.stringify(field.defaultValue)}`);
+    setupLines.push(
+      `  const form = useForm<${fieldsType}>({`,
+      ...(defaults.length > 0 ? [`    defaultValues: { ${defaults.join(', ')} },`] : []),
+      `    mode: ${q(form.mode ?? 'onTouched')},`,
+      `    resolver: yupResolver(${camel}Schema),`,
+      `  });`,
+    );
+  }
+  const variables = hookVariables(screen);
+  for (const hook of screen.logic.hooks) {
+    if (!hook.hook || !hook.library) {
+      missing.push({ kind: 'hook', screen: screen.name, name: hook.hook || hook.id });
+      continue;
+    }
+    imports.add(hook.library, hook.hook);
+    if (isEffectUsage(hook)) {
+      if (hook.body) blockImports(imports, hook.body);
+      const deps = hook.dependencies
+        .map((id) => variables.get(id))
+        .filter((name) => name !== undefined);
+      const lines = (hook.body?.source ?? '')
+        .split('\n')
+        .filter((line) => line.trim() !== '')
+        .map((line) => `    ${line}`)
+        .join('\n');
+      setupLines.push(
+        lines
+          ? `  ${hook.hook}(() => {\n${lines}\n  }, [${deps.join(', ')}]);`
+          : `  ${hook.hook}(() => {}, [${deps.join(', ')}]);`,
+      );
+    } else {
+      setupLines.push(`  ${hookDeclaration(hook, variables.get(hook.id) as string)}`);
+    }
+  }
+  const blocks = screen.logic.blocks.map((block) => {
+    blockImports(imports, block);
+    return block.source;
+  });
   const viewModel =
     roots.length > 0
       ? `  const { ${roots.join(', ')} } = use${pascal}ScreenViewModel();`
@@ -687,8 +692,8 @@ function emitScreen(
           .map(({ key, body: entries }) => `  ${key}: { ${entries.join(', ')} },`)
           .join('\n')}\n});\n`
       : '';
-  return `${imports.render()}export function ${pascal}Screen() {
-${viewModel}
+  return `${imports.render()}${blocks.length > 0 ? `${blocks.join('\n\n')}\n\n` : ''}export function ${pascal}Screen() {
+${viewModel}${setupLines.length > 0 ? `\n${setupLines.join('\n')}` : ''}
 
   return (
 ${body || '    <></>'}
@@ -947,15 +952,15 @@ export function emitProject(
       uiState: paths.uiState,
     };
     const exposed: string[] = [];
-    files[paths.viewModel] = emitViewModel(doc, screen, missing, paths, layout, route, exposed);
+    files[paths.viewModel] = emitViewModel(doc, screen, paths, layout, route, exposed);
     files[paths.screen] = emitScreen(
+      doc,
       screen,
       pascal,
       missing,
       paths,
       layout,
       exposed,
-      doc.forms.find((form) => form.screenId === screen.id),
       options.libraries ?? [],
     );
     files[paths.uiState] = emitUiState(screen, pascal);
