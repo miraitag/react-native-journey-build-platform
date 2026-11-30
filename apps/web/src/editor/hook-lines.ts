@@ -8,12 +8,12 @@ import {
 } from '@rnjb/core';
 
 /**
- * Where each hook of `screen` is declared in its generated view model, as 1-based line numbers by
+ * Where each hook of `screen` is declared in its generated screen file, as 1-based line numbers by
  * hook id. Hooks are found in order, each from where the previous one was, so two `useEffect`s
  * each get their own line.
  */
-export function hookDeclarations(viewModel: string, screen: Screen): Map<string, number> {
-  const lines = viewModel.split('\n');
+export function hookDeclarations(code: string, screen: Screen): Map<string, number> {
+  const lines = code.split('\n');
   const variables = hookVariables(screen);
   const found = new Map<string, number>();
   let from = 0;
@@ -51,4 +51,13 @@ export function hookReads(code: string, screen: Screen): Map<number, string[]> {
     if (ids.length > 0) reads.set(index + 1, ids);
   });
   return reads;
+}
+
+/** Per hook id, how many lines of the screen's JSX (from `  return (` on) read its result. */
+export function hookUses(code: string, screen: Screen): Map<string, number> {
+  const start = code.split('\n').findIndex((line) => /^\s*return \(/.test(line)) + 1;
+  const uses = new Map<string, number>();
+  for (const [line, ids] of hookReads(code, screen))
+    if (start > 0 && line > start) for (const id of ids) uses.set(id, (uses.get(id) ?? 0) + 1);
+  return uses;
 }

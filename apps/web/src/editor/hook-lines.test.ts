@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Screen } from '@rnjb/core';
-import { hookDeclarations, hookReads } from './hook-lines.ts';
+import { hookDeclarations, hookReads, hookUses } from './hook-lines.ts';
 
 const usage = (id: string, hook: string, name?: string) => ({
   id,
@@ -44,5 +44,18 @@ describe('hook lines', () => {
       [1, ['s']],
       [2, ['s']],
     ]);
+  });
+
+  it('hookUses counts only JSX lines', () => {
+    const code = [
+      'export function InicioScreen() {',
+      '  const [count, setCount] = useState(0);',
+      '  useEffect(() => {}, [count]);',
+      '  return (',
+      '    <Chip label={count} />',
+      '  );',
+      '}',
+    ].join('\n');
+    expect(hookUses(code, screen).get('s')).toBe(1);
   });
 });

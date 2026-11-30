@@ -46,10 +46,10 @@ test('the screen code shows where each hook is declared and read', async ({ page
   await logicLayers.getByRole('button', { name: 'Ver count en el código' }).click();
 
   const dialog = page.getByRole('dialog', { name: 'Código de «Inicio»' });
+  await expect(dialog.getByRole('radio', { name: 'Pantalla' })).toBeChecked();
   await expect(dialog.getByText('const [count, setCount] = useState(0);')).toBeVisible();
+  await expect(dialog.getByText('<Chip label={count} />')).toBeVisible();
   await expect(
     dialog.getByRole('button', { name: /count\s*línea \d+ · usos en la pantalla: 1/ }),
   ).toBeVisible();
-  await dialog.getByRole('radio', { name: 'Pantalla' }).click();
-  await expect(dialog.getByText('<Chip label={count} />')).toBeVisible();
 });

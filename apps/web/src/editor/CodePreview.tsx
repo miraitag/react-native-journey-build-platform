@@ -5,7 +5,7 @@ import { useT } from '../app/preferences.ts';
 import { ServiceError, localService } from '../services/local-service.ts';
 import { useCodePreview } from '../services/hooks-store.ts';
 import { useService } from '../services/service-store.ts';
-import { hookDeclarations, hookReads } from './hook-lines.ts';
+import { hookDeclarations, hookReads, hookUses } from './hook-lines.ts';
 import { KindMark } from './kinds.tsx';
 
 type FileKind = 'viewModel' | 'screen' | 'uiState';
@@ -59,7 +59,7 @@ function PreviewBody({
   const online = useService((state) => state.status === 'online');
   const [preview, setPreview] = useState<Preview>();
   const [failed, setFailed] = useState<string>();
-  const [file, setFile] = useState<FileKind>('viewModel');
+  const [file, setFile] = useState<FileKind>('screen');
   const [focus, setFocus] = useState(hookId);
   const codeRef = useRef<HTMLOListElement>(null);
 
@@ -89,21 +89,25 @@ function PreviewBody({
 
   const path = preview?.paths?.[file];
   const code = path ? (preview?.files[path] ?? '') : '';
-  const viewModel = preview?.paths ? (preview.files[preview.paths.viewModel] ?? '') : '';
-  const declarations = hookDeclarations(viewModel, screen);
+  const screenCode = preview?.paths ? (preview.files[preview.paths.screen] ?? '') : '';
+  const declarations = hookDeclarations(screenCode, screen);
+  const uses = hookUses(screenCode, screen);
   const reads = hookReads(code, screen);
   const variables = hookVariables(screen);
   const kindOf = (id: string) =>
     screen.logic.hooks.find((hook) => hook.id === id && isEffectUsage(hook)) ? 'effect' : 'value';
   // Lines to mark in the file shown, by the hooks they belong to.
-  const marked = new Map<number, string[]>(file === 'viewModel' ? [] : reads);
-  if (file === 'viewModel')
-    for (const [id, line] of declarations) marked.set(line, [...(marked.get(line) ?? []), id]);
+  const marked = new Map<number, string[]>([...reads].map(([line, ids]) => [line, [...ids]]));
+  if (file === 'screen')
+    for (const [id, line] of declarations) {
+      const ids = marked.get(line) ?? [];
+      if (!ids.includes(id)) marked.set(line, [...ids, id]);
+    }
 
   useEffect(() => {
     if (!focus || !preview) return;
     const line =
-      file === 'viewModel'
+      file === 'screen'
         ? declarations.get(focus)
         : [...reads].find(([, ids]) => ids.includes(focus))?.[0];
     if (line)
@@ -127,13 +131,7 @@ function PreviewBody({
         <ul aria-label={i18n.t('editor.code.hooks')} className="flex flex-wrap gap-1">
           {screen.logic.hooks.map((hook) => {
             const line = declarations.get(hook.id);
-            const screenCode = preview.paths ? (preview.files[preview.paths.screen] ?? '') : '';
-            const screenLines = screenCode.split('\n');
-            // Uses in the JSX: the line that only takes it from the view model does not count.
-            const used = [...hookReads(screenCode, screen)].filter(
-              ([line, ids]) =>
-                ids.includes(hook.id) && !/ScreenViewModel\(/.test(screenLines[line - 1] ?? ''),
-            ).length;
+            const used = uses.get(hook.id) ?? 0;
             return (
               <li key={hook.id}>
                 <button
@@ -141,7 +139,7 @@ function PreviewBody({
                   aria-pressed={focus === hook.id}
                   onClick={() => {
                     setFocus(hook.id);
-                    setFile('viewModel');
+                    setFile('screen');
                   }}
                   className={cx(
                     'inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs',

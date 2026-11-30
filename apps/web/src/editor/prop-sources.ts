@@ -12,8 +12,7 @@ export interface PropSource {
 
 /**
  * What a prop of `screen` can be connected to. Hook results are read as an expression (the
- * exporter hands them to the screen); fields come from the form the view model creates, the
- * first of the screen.
+ * screen declares them); fields come from the form the screen creates, the first of the screen.
  */
 export function propSources(document: RnjbDocument, screen: Screen): PropSource[] {
   const variables = hookVariables(screen);
