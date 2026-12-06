@@ -158,6 +158,32 @@ describe('defaultPropsOf', () => {
       }),
     ).toEqual({ children: { type: 'literal', value: 'Text' } });
   });
+
+  it('fills required array, object and DimensionValue props so components render on the canvas', () => {
+    expect(
+      defaultPropsOf({
+        name: 'CanvasChoiceChips',
+        props: [
+          { name: 'items', kind: 'array', item: { kind: 'string' }, optional: false },
+          {
+            name: 'labelParams',
+            kind: 'object',
+            optional: false,
+            fields: [
+              { name: 'text', kind: 'string', optional: false },
+              { name: 'optionalText', kind: 'string', optional: true },
+            ],
+          },
+          { name: 'width', kind: 'unknown', type: 'DimensionValue', optional: false },
+          { name: 'onSelectionChange', kind: 'function', optional: false },
+        ],
+      }),
+    ).toEqual({
+      items: { type: 'literal', value: ['Option 1', 'Option 2'] },
+      labelParams: { type: 'literal', value: { text: 'CanvasChoiceChips' } },
+      width: { type: 'literal', value: 100 },
+    });
+  });
 });
 
 describe('slots: a prop of the parent that takes a component', () => {

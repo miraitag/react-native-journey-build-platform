@@ -1,4 +1,4 @@
-import type { NodeSlot, PropValue, Screen } from './entities.ts';
+import type { JsonValue, NodeSlot, PropValue, Screen } from './entities.ts';
 import { parentsOf, usedSlots } from './tree.ts';
 
 /** What the nesting rules need from a manifest; structural so core does not depend on packs. */
@@ -104,28 +104,93 @@ export function resolveInsertion(
   }
 }
 
-interface PropShape {
+export interface PropItemShape {
+  type?: string | undefined;
+  kind: string;
+  options?: readonly (string | number | boolean)[] | undefined;
+  fields?: readonly PropShape[] | undefined;
+  item?: PropItemShape | undefined;
+}
+
+export interface PropShape {
   name: string;
+  type?: string | undefined;
   kind: string;
   optional: boolean;
   default?: string | number | boolean | null | undefined;
   options?: readonly (string | number | boolean)[] | undefined;
+  fields?: readonly PropShape[] | undefined;
+  item?: PropItemShape | undefined;
 }
 
 /** Boolean props that show an overlay: `visible`, `isVisible`, `isPresented`, `open`, `isOpen`, `shown`. */
 const SHOWN_PROP = /^(is)?(visible|presented|open|opened|shown)$/i;
+const DIMENSION_TYPE = /\bDimensionValue\b/;
+
+/** Neutral JSON value for an array element or object field. */
+export function defaultItemValue(
+  shape: PropItemShape,
+  componentName: string,
+  index = 0,
+  depth = 0,
+): JsonValue {
+  if (depth > 4) return null;
+  if (shape.kind === 'boolean') return false;
+  if (shape.kind === 'number') return index + 1;
+  if (shape.kind === 'string') return `Option ${index + 1}`;
+  if (shape.kind === 'enum' && shape.options?.[0] !== undefined) return shape.options[0];
+  if (shape.kind === 'array') {
+    return shape.item ? [defaultItemValue(shape.item, componentName, 0, depth + 1)] : [];
+  }
+  if (shape.kind === 'object') {
+    return defaultObjectValue(shape.fields, componentName, depth + 1);
+  }
+  if (shape.type && DIMENSION_TYPE.test(shape.type)) return 100;
+  return '';
+}
+
+function defaultObjectValue(
+  fields: readonly PropShape[] | undefined,
+  componentName: string,
+  depth = 0,
+): Record<string, JsonValue> {
+  const result: Record<string, JsonValue> = {};
+  if (!fields || depth > 4) return result;
+  for (const field of fields) {
+    if (field.optional) continue;
+    const value = defaultJsonValue(field, componentName, depth + 1);
+    if (value !== undefined) result[field.name] = value;
+  }
+  return result;
+}
+
+function defaultJsonValue(
+  prop: PropShape,
+  componentName: string,
+  depth = 0,
+): JsonValue | undefined {
+  if (depth > 4) return undefined;
+  if (prop.default !== undefined) return prop.default;
+  // A sheet or a dialog dropped on the screen starts shown; hidden, there is nothing to see or select.
+  if (prop.kind === 'boolean') return SHOWN_PROP.test(prop.name);
+  if (prop.kind === 'number') return 0;
+  if (prop.kind === 'string') return componentName;
+  if (prop.kind === 'enum' && prop.options?.[0] !== undefined) return prop.options[0];
+  if (prop.kind === 'array') {
+    if (prop.item?.kind === 'string') return ['Option 1', 'Option 2'];
+    if (prop.item?.kind === 'number') return [1, 2];
+    if (prop.item) return [defaultItemValue(prop.item, componentName, 0, depth + 1)];
+    return [];
+  }
+  if (prop.kind === 'object') return defaultObjectValue(prop.fields, componentName, depth + 1);
+  if (prop.type && DIMENSION_TYPE.test(prop.type)) return 100;
+  return undefined;
+}
 
 /** A neutral literal for `prop` by its kind; `undefined` for kinds a literal cannot express. */
 export function defaultPropValue(prop: PropShape, componentName: string): PropValue | undefined {
-  if (prop.default !== undefined) return { type: 'literal', value: prop.default };
-  // A sheet or a dialog dropped on the screen starts shown; hidden, there is nothing to see or select.
-  if (prop.kind === 'boolean') return { type: 'literal', value: SHOWN_PROP.test(prop.name) };
-  if (prop.kind === 'number') return { type: 'literal', value: 0 };
-  if (prop.kind === 'string') return { type: 'literal', value: componentName };
-  if (prop.kind === 'enum' && prop.options?.[0] !== undefined) {
-    return { type: 'literal', value: prop.options[0] };
-  }
-  return undefined;
+  const value = defaultJsonValue(prop, componentName);
+  return value !== undefined ? { type: 'literal', value } : undefined;
 }
 
 /**

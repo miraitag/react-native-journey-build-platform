@@ -5,6 +5,7 @@ import {
   type DocumentNode,
   type DomainModel,
   type CodeBlock,
+  type JsonValue,
   type Layout,
   type PropValue,
   type Screen,
@@ -82,7 +83,7 @@ function chain(expr: ts.Expression): string[] | undefined {
   return undefined;
 }
 
-function literal(expr: ts.Expression): string | number | boolean | null | undefined {
+function literal(expr: ts.Expression): JsonValue | undefined {
   const text = unquote(expr);
   if (text !== undefined) return text;
   if (ts.isNumericLiteral(expr)) return Number(expr.text);
@@ -95,6 +96,32 @@ function literal(expr: ts.Expression): string | number | boolean | null | undefi
   if (expr.kind === ts.SyntaxKind.TrueKeyword) return true;
   if (expr.kind === ts.SyntaxKind.FalseKeyword) return false;
   if (expr.kind === ts.SyntaxKind.NullKeyword) return null;
+  if (ts.isArrayLiteralExpression(expr)) {
+    const items: JsonValue[] = [];
+    for (const element of expr.elements) {
+      if (ts.isSpreadElement(element) || ts.isOmittedExpression(element)) return undefined;
+      const item = literal(element);
+      if (item === undefined) return undefined;
+      items.push(item);
+    }
+    return items;
+  }
+  if (ts.isObjectLiteralExpression(expr)) {
+    const record: Record<string, JsonValue> = {};
+    for (const property of expr.properties) {
+      if (!ts.isPropertyAssignment(property)) return undefined;
+      const key = ts.isIdentifier(property.name)
+        ? property.name.text
+        : ts.isStringLiteral(property.name) || ts.isNumericLiteral(property.name)
+          ? property.name.text
+          : undefined;
+      if (key === undefined) return undefined;
+      const value = literal(property.initializer);
+      if (value === undefined) return undefined;
+      record[key] = value;
+    }
+    return record;
+  }
   return undefined;
 }
 

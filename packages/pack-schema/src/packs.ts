@@ -22,21 +22,77 @@ const packBase = {
 // Library pack (§7.3)
 // ---------------------------------------------------------------------------
 
-export const propManifestSchema = z.strictObject({
-  name: z.string().min(1),
+const propKind = z.enum([
+  'boolean',
+  'string',
+  'number',
+  'enum',
+  'array',
+  'node',
+  'function',
+  'object',
+  'unknown',
+]);
+
+export type PropKind = z.infer<typeof propKind>;
+
+export interface PropItemManifest {
+  type: string;
+  kind: PropKind;
+  options?: (string | number | boolean)[] | undefined;
+  fields?: PropManifest[] | undefined;
+  item?: PropItemManifest | undefined;
+}
+
+export interface PropManifest {
+  name: string;
   /** Type text as written in the library, e.g. `'primary' | 'secondary'`. */
-  type: z.string(),
-  kind: z.enum(['boolean', 'string', 'number', 'enum', 'node', 'function', 'object', 'unknown']),
-  options: z.array(z.union([z.string(), z.number(), z.boolean()])).optional(),
-  optional: z.boolean(),
-  default: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional(),
+  type: string;
+  kind: PropKind;
+  options?: (string | number | boolean)[] | undefined;
+  optional: boolean;
+  default?: string | number | boolean | null | undefined;
   /**
    * The prop takes another component: as an element (`icon={<Icon />}`) or as a component or
    * render function (`icon={Icon}`, `renderHeader={() => <Header />}`).
    */
-  slot: z.enum(['element', 'component']).optional(),
-  origin,
-});
+  slot?: 'element' | 'component' | undefined;
+  /** For `kind: 'object'`, the extracted properties of the object shape. */
+  fields?: PropManifest[] | undefined;
+  /** For `kind: 'array'`, the extracted shape of each element. */
+  item?: PropItemManifest | undefined;
+  origin: 'extracted' | 'curated';
+}
+
+export const propItemManifestSchema: z.ZodType<PropItemManifest> = z.lazy(() =>
+  z.strictObject({
+    type: z.string(),
+    kind: propKind,
+    options: z.array(z.union([z.string(), z.number(), z.boolean()])).optional(),
+    fields: z.array(propManifestSchema).optional(),
+    item: propItemManifestSchema.optional(),
+  }),
+);
+
+export const propManifestSchema: z.ZodType<PropManifest> = z.lazy(() =>
+  z.strictObject({
+    name: z.string().min(1),
+    /** Type text as written in the library, e.g. `'primary' | 'secondary'`. */
+    type: z.string(),
+    kind: propKind,
+    options: z.array(z.union([z.string(), z.number(), z.boolean()])).optional(),
+    optional: z.boolean(),
+    default: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional(),
+    /**
+     * The prop takes another component: as an element (`icon={<Icon />}`) or as a component or
+     * render function (`icon={Icon}`, `renderHeader={() => <Header />}`).
+     */
+    slot: z.enum(['element', 'component']).optional(),
+    fields: z.array(propManifestSchema).optional(),
+    item: propItemManifestSchema.optional(),
+    origin,
+  }),
+);
 
 export const componentManifestSchema = z.strictObject({
   name: z.string().min(1),
@@ -327,5 +383,4 @@ export type ProfilePack = z.infer<typeof profilePackSchema>;
 export type Pack = z.infer<typeof packSchema>;
 export type PackKind = Pack['kind'];
 export type ComponentManifest = z.infer<typeof componentManifestSchema>;
-export type PropManifest = z.infer<typeof propManifestSchema>;
 export type HookManifest = z.infer<typeof hookManifestSchema>;

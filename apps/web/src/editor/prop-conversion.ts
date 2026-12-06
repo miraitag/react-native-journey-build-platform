@@ -14,7 +14,11 @@ export function seedText(value: PropValue | undefined, strings: Record<string, s
     case undefined:
       return '';
     case 'literal':
-      return value.value === null ? '' : String(value.value);
+      return value.value === null
+        ? ''
+        : typeof value.value === 'object'
+          ? JSON.stringify(value.value)
+          : String(value.value);
     case 'string':
       return strings[value.key] ?? '';
     case 'token':
@@ -87,7 +91,13 @@ export function convertedValue(
       return first === undefined ? undefined : { type: 'icon', name: first };
     }
     case 'expression':
-      return { type: 'expression', code: JSON.stringify(text) };
+      return {
+        type: 'expression',
+        code:
+          current?.type === 'literal' && typeof current.value === 'object' && current.value !== null
+            ? JSON.stringify(current.value)
+            : JSON.stringify(text),
+      };
     default:
       return undefined;
   }

@@ -3,15 +3,17 @@ import { Anchor, ArrowLeftRight, Link2, ListChecks, Plus, X } from 'lucide-react
 import { toast } from 'sonner';
 import {
   convertPropToString,
+  defaultItemValue,
   defaultPropValue,
   setString,
   type Command,
   type ComponentNode,
   type ComponentProp,
+  type JsonValue,
   type PropValue,
   type PropValueType,
 } from '@rnjb/core';
-import type { ComponentManifest, LibraryPack } from '@rnjb/pack-schema';
+import type { ComponentManifest, LibraryPack, PropItemManifest } from '@rnjb/pack-schema';
 import {
   Button,
   IconButton,
@@ -27,7 +29,7 @@ import { useT } from '../app/preferences.ts';
 import { CommitInput } from './CommitInput.tsx';
 import { convertedValue, convertibleTypes, seedText, tokenOptions } from './prop-conversion.ts';
 import { setPropCommand } from './prop-combinations.ts';
-import { literalToInput, orderPropNames, parseLiteralInput } from './prop-editing.ts';
+import { initialPropValue, orderPropNames, parseLiteralInput } from './prop-editing.ts';
 import type { PropSource } from './prop-sources.ts';
 
 type PropManifest = ComponentManifest['props'][number];
@@ -56,37 +58,65 @@ interface PropsEditorProps {
   renderValue: (value: PropValue) => ReactNode;
 }
 
-function LiteralControl({
+const isPlainObject = (value: JsonValue): value is Record<string, JsonValue> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function JsonValueControl({
   name,
   kind,
+  typeText,
   options,
+  fields,
+  item,
+  componentName,
   value,
   onChange,
 }: {
   name: string;
   kind: string;
+  typeText?: string | undefined;
   options: PropManifest['options'];
-  value: Extract<PropValue, { type: 'literal' }>;
-  onChange: (value: PropValue) => void;
+  fields: PropManifest['fields'];
+  item: PropItemManifest | undefined;
+  componentName: string;
+  value: JsonValue;
+  onChange: (value: JsonValue) => void;
 }) {
-  if (typeof value.value === 'boolean') {
+  const i18n = useT();
+  if (Array.isArray(value)) {
     return (
-      <Switch
-        label={name}
-        checked={value.value}
-        onCheckedChange={(checked) => onChange({ type: 'literal', value: checked })}
+      <ArrayControl
+        name={name}
+        item={item}
+        componentName={componentName}
+        value={value}
+        onChange={onChange}
       />
     );
   }
+  if (isPlainObject(value)) {
+    return (
+      <ObjectControl
+        name={name}
+        fields={fields}
+        componentName={componentName}
+        value={value}
+        onChange={onChange}
+      />
+    );
+  }
+  if (typeof value === 'boolean') {
+    return <Switch label={name} checked={value} onCheckedChange={onChange} />;
+  }
   if (options && options.length > 0) {
-    const current = String(value.value);
+    const current = String(value);
     return (
       <Select
         aria-label={name}
         value={current}
         onChange={(event) => {
           const picked = options.find((option) => String(option) === event.target.value);
-          if (picked !== undefined) onChange({ type: 'literal', value: picked });
+          if (picked !== undefined) onChange(picked);
         }}
       >
         {!options.some((option) => String(option) === current) && (
@@ -100,14 +130,265 @@ function LiteralControl({
       </Select>
     );
   }
+  const effectiveKind =
+    kind === 'unknown' && typeof value === 'number' && !typeText?.includes('DimensionValue')
+      ? 'number'
+      : kind;
   return (
     <CommitInput
       label={name}
-      value={literalToInput(value)}
+      value={value === null ? '' : String(value)}
       onCommit={(text) => {
-        const parsed = parseLiteralInput(kind, text);
-        if (parsed) onChange(parsed);
+        const parsed = parseLiteralInput(effectiveKind, text, typeText);
+        if (parsed) onChange(parsed.value);
+        else if (effectiveKind === 'object' || effectiveKind === 'array') {
+          toast.error(i18n.t('editor.inspector.invalidJson'));
+        }
       }}
+    />
+  );
+}
+
+function ObjectControl({
+  name,
+  fields,
+  componentName,
+  value,
+  onChange,
+}: {
+  name: string;
+  fields: PropManifest['fields'];
+  componentName: string;
+  value: Record<string, JsonValue>;
+  onChange: (value: Record<string, JsonValue>) => void;
+}) {
+  const i18n = useT();
+  if (!fields || fields.length === 0) {
+    return (
+      <CommitInput
+        mono
+        label={name}
+        value={JSON.stringify(value)}
+        onCommit={(text) => {
+          const parsed = parseLiteralInput('object', text);
+          if (parsed && isPlainObject(parsed.value)) onChange(parsed.value);
+          else toast.error(i18n.t('editor.inspector.invalidJson'));
+        }}
+      />
+    );
+  }
+  const byName = new Map(fields.map((field) => [field.name, field]));
+  const keys = orderPropNames(
+    [...new Set([...fields.map((field) => field.name), ...Object.keys(value)])],
+    (key) => Object.hasOwn(value, key),
+    (key) => byName.get(key)?.optional === false,
+  );
+  const setField = (key: string, next: JsonValue | undefined) => {
+    const copy = { ...value };
+    if (next === undefined) delete copy[key];
+    else copy[key] = next;
+    onChange(copy);
+  };
+  return (
+    <div className="mt-1 flex flex-col gap-1 border-l border-border pl-2">
+      {keys.map((key) => {
+        const field = byName.get(key);
+        const has = Object.hasOwn(value, key);
+        const fieldValue = has ? value[key] : undefined;
+        const isNestedBlock =
+          fieldValue !== undefined &&
+          (Array.isArray(fieldValue) ||
+            (isPlainObject(fieldValue) && (field?.fields?.length ?? 0) > 0));
+        if (!has) {
+          const fallback = field ? defaultPropValue(field, componentName) : undefined;
+          const seed: JsonValue =
+            fallback?.type === 'literal'
+              ? fallback.value
+              : field?.kind === 'number'
+                ? 0
+                : field?.kind === 'boolean'
+                  ? false
+                  : '';
+          return (
+            <div key={key} className="grid grid-cols-[84px_1fr_auto] items-center gap-1.5 py-0.5">
+              <span className="truncate font-mono text-2xs text-fg-muted" title={key}>
+                {key}
+              </span>
+              <span className="truncate text-2xs text-fg-subtle">{field?.type ?? '—'}</span>
+              <IconButton
+                label={i18n.t('editor.inspector.setProp', { name: `${name}.${key}` })}
+                icon={<Plus size={12} />}
+                onClick={() => setField(key, seed as JsonValue)}
+              />
+            </div>
+          );
+        }
+        return (
+          <div
+            key={key}
+            className={
+              isNestedBlock
+                ? 'flex flex-col gap-1 py-0.5'
+                : 'grid grid-cols-[84px_1fr_auto] items-center gap-1.5 py-0.5'
+            }
+          >
+            <div
+              className={isNestedBlock ? 'flex items-center justify-between gap-1.5' : 'contents'}
+            >
+              <span className="truncate font-mono text-2xs text-fg-muted" title={key}>
+                {key}
+              </span>
+              {!isNestedBlock && (
+                <div className="min-w-0">
+                  <JsonValueControl
+                    name={`${name}.${key}`}
+                    kind={field?.kind ?? 'unknown'}
+                    options={field?.options}
+                    fields={field?.fields}
+                    item={field?.item}
+                    componentName={componentName}
+                    value={fieldValue as JsonValue}
+                    onChange={(next) => setField(key, next)}
+                  />
+                </div>
+              )}
+              {field?.optional !== false && (
+                <IconButton
+                  label={i18n.t('editor.inspector.clearProp', { name: `${name}.${key}` })}
+                  icon={<X size={12} />}
+                  onClick={() => setField(key, undefined)}
+                />
+              )}
+            </div>
+            {isNestedBlock && (
+              <JsonValueControl
+                name={`${name}.${key}`}
+                kind={field?.kind ?? 'unknown'}
+                options={field?.options}
+                fields={field?.fields}
+                item={field?.item}
+                componentName={componentName}
+                value={fieldValue as JsonValue}
+                onChange={(next) => setField(key, next)}
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ArrayControl({
+  name,
+  item,
+  componentName,
+  value,
+  onChange,
+}: {
+  name: string;
+  item: PropItemManifest | undefined;
+  componentName: string;
+  value: JsonValue[];
+  onChange: (value: JsonValue[]) => void;
+}) {
+  const i18n = useT();
+  const updateAt = (index: number, next: JsonValue) =>
+    onChange(value.map((entry, idx) => (idx === index ? next : entry)));
+  const removeAt = (index: number) => onChange(value.filter((_, idx) => idx !== index));
+  const addItem = () =>
+    onChange([...value, defaultItemValue(item ?? { kind: 'string' }, componentName, value.length)]);
+  return (
+    <div className="mt-1 flex flex-col gap-1 border-l border-border pl-2">
+      {value.map((entry, index) => {
+        const isNestedBlock =
+          Array.isArray(entry) || (isPlainObject(entry) && (item?.fields?.length ?? 0) > 0);
+        return (
+          <div
+            key={index}
+            className={
+              isNestedBlock
+                ? 'flex flex-col gap-1 py-0.5'
+                : 'grid grid-cols-[1fr_auto] items-center gap-1 py-0.5'
+            }
+          >
+            {isNestedBlock ? (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-2xs text-fg-subtle">{`[${index}]`}</span>
+                  <IconButton
+                    label={i18n.t('editor.inspector.removeItem', { index: index + 1 })}
+                    icon={<X size={12} />}
+                    onClick={() => removeAt(index)}
+                  />
+                </div>
+                <JsonValueControl
+                  name={`${name}[${index}]`}
+                  kind={item?.kind ?? 'unknown'}
+                  options={item?.options}
+                  fields={item?.fields}
+                  item={item?.item}
+                  componentName={componentName}
+                  value={entry}
+                  onChange={(next) => updateAt(index, next)}
+                />
+              </>
+            ) : (
+              <>
+                <div className="min-w-0">
+                  <JsonValueControl
+                    name={`${name}[${index}]`}
+                    kind={item?.kind ?? 'unknown'}
+                    options={item?.options}
+                    fields={item?.fields}
+                    item={item?.item}
+                    componentName={componentName}
+                    value={entry}
+                    onChange={(next) => updateAt(index, next)}
+                  />
+                </div>
+                <IconButton
+                  label={i18n.t('editor.inspector.removeItem', { index: index + 1 })}
+                  icon={<X size={12} />}
+                  onClick={() => removeAt(index)}
+                />
+              </>
+            )}
+          </div>
+        );
+      })}
+      <Button size="sm" variant="ghost" className="self-start px-1.5 text-2xs" onClick={addItem}>
+        <Plus size={12} aria-hidden />
+        {i18n.t('editor.inspector.addItem')}
+      </Button>
+    </div>
+  );
+}
+
+function LiteralControl({
+  name,
+  prop,
+  componentName,
+  value,
+  onChange,
+}: {
+  name: string;
+  prop: PropManifest | undefined;
+  componentName: string;
+  value: Extract<PropValue, { type: 'literal' }>;
+  onChange: (value: PropValue) => void;
+}) {
+  return (
+    <JsonValueControl
+      name={name}
+      kind={prop?.kind ?? 'unknown'}
+      typeText={prop?.type}
+      options={prop?.options}
+      fields={prop?.fields}
+      item={prop?.item}
+      componentName={componentName}
+      value={value.value}
+      onChange={(next) => onChange({ type: 'literal', value: next })}
     />
   );
 }
@@ -210,17 +491,22 @@ export function PropsEditor({
         {names.map((name) => {
           const value = node.props[name];
           const prop = byName.get(name);
+          const isBlock =
+            editable &&
+            value?.type === 'literal' &&
+            (Array.isArray(value.value) ||
+              (isPlainObject(value.value) && (prop?.fields?.length ?? 0) > 0));
           const control = (() => {
             if (value === undefined) {
-              const initial =
-                prop &&
-                (fields
-                  ? defaultPropValue(
+              const initial = prop
+                ? fields
+                  ? initialPropValue(
                       { ...prop, default: prop.kind === 'string' ? '' : undefined },
                       '',
                     )
-                  : defaultPropValue(prop, node.ref.component));
-              return editable && initial ? (
+                  : initialPropValue(prop, node.ref.component)
+                : { type: 'literal' as const, value: '' };
+              return editable ? (
                 <IconButton
                   label={i18n.t('editor.inspector.setProp', { name })}
                   icon={<Plus size={12} />}
@@ -236,8 +522,8 @@ export function PropsEditor({
                 return (
                   <LiteralControl
                     name={name}
-                    kind={prop?.kind ?? 'unknown'}
-                    options={prop?.options}
+                    prop={prop}
+                    componentName={node.ref.component}
                     value={value}
                     onChange={(next) => set(name, next)}
                   />
@@ -334,68 +620,82 @@ export function PropsEditor({
                 return renderValue(value);
             }
           })();
+          const actions = editable && (
+            <span className="flex">
+              {(sources.length > 0 || exposure) && (
+                <Menu>
+                  <MenuTrigger asChild>
+                    <IconButton
+                      label={i18n.t('editor.inspector.connect', { name })}
+                      icon={<Link2 size={12} />}
+                    />
+                  </MenuTrigger>
+                  <MenuContent align="end">
+                    {exposure && !(value?.type === 'binding' && value.source === 'prop') && (
+                      <MenuItem onSelect={() => exposure.onExpose(name)}>
+                        {i18n.t('editor.components.makeProp')}
+                      </MenuItem>
+                    )}
+                    {sources.map((source) => (
+                      <MenuItem key={source.label} onSelect={() => set(name, source.value)}>
+                        {source.kind === 'hook' ? (
+                          <Anchor size={12} aria-hidden />
+                        ) : (
+                          <ListChecks size={12} aria-hidden />
+                        )}
+                        <span className="font-mono">{source.label}</span>
+                        <span className="text-fg-subtle">{source.origin}</span>
+                      </MenuItem>
+                    ))}
+                  </MenuContent>
+                </Menu>
+              )}
+              {value !== undefined && convertTypes(name, value.type).length > 0 && (
+                <Menu>
+                  <MenuTrigger asChild>
+                    <IconButton
+                      label={i18n.t('editor.inspector.changeType', { name })}
+                      icon={<ArrowLeftRight size={12} />}
+                    />
+                  </MenuTrigger>
+                  <MenuContent align="end">
+                    {convertTypes(name, value.type).map((type) => (
+                      <MenuItem key={type} onSelect={() => convert(name, type)}>
+                        {i18n.t(`editor.valueTypes.${type}`)}
+                      </MenuItem>
+                    ))}
+                  </MenuContent>
+                </Menu>
+              )}
+              {value !== undefined && (
+                <IconButton
+                  label={i18n.t('editor.inspector.clearProp', { name })}
+                  icon={<X size={12} />}
+                  onClick={() => set(name, undefined)}
+                />
+              )}
+            </span>
+          );
+          if (isBlock) {
+            return (
+              <div key={name} className="flex flex-col py-1">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="truncate font-mono text-2xs text-fg-muted" title={name}>
+                    {name}
+                  </dt>
+                  {actions}
+                </div>
+                <dd className="min-w-0">{control}</dd>
+              </div>
+            );
+          }
           return (
             <div key={name} className="grid grid-cols-[96px_1fr_auto] items-center gap-2 py-1">
               <dt className="truncate font-mono text-2xs text-fg-muted" title={name}>
                 {name}
               </dt>
               <dd className="min-w-0">{control}</dd>
-              {editable && (
-                <span className="flex">
-                  {(sources.length > 0 || exposure) && (
-                    <Menu>
-                      <MenuTrigger asChild>
-                        <IconButton
-                          label={i18n.t('editor.inspector.connect', { name })}
-                          icon={<Link2 size={12} />}
-                        />
-                      </MenuTrigger>
-                      <MenuContent align="end">
-                        {exposure && !(value?.type === 'binding' && value.source === 'prop') && (
-                          <MenuItem onSelect={() => exposure.onExpose(name)}>
-                            {i18n.t('editor.components.makeProp')}
-                          </MenuItem>
-                        )}
-                        {sources.map((source) => (
-                          <MenuItem key={source.label} onSelect={() => set(name, source.value)}>
-                            {source.kind === 'hook' ? (
-                              <Anchor size={12} aria-hidden />
-                            ) : (
-                              <ListChecks size={12} aria-hidden />
-                            )}
-                            <span className="font-mono">{source.label}</span>
-                            <span className="text-fg-subtle">{source.origin}</span>
-                          </MenuItem>
-                        ))}
-                      </MenuContent>
-                    </Menu>
-                  )}
-                  {value !== undefined && convertTypes(name, value.type).length > 0 && (
-                    <Menu>
-                      <MenuTrigger asChild>
-                        <IconButton
-                          label={i18n.t('editor.inspector.changeType', { name })}
-                          icon={<ArrowLeftRight size={12} />}
-                        />
-                      </MenuTrigger>
-                      <MenuContent align="end">
-                        {convertTypes(name, value.type).map((type) => (
-                          <MenuItem key={type} onSelect={() => convert(name, type)}>
-                            {i18n.t(`editor.valueTypes.${type}`)}
-                          </MenuItem>
-                        ))}
-                      </MenuContent>
-                    </Menu>
-                  )}
-                  {value !== undefined && (
-                    <IconButton
-                      label={i18n.t('editor.inspector.clearProp', { name })}
-                      icon={<X size={12} />}
-                      onClick={() => set(name, undefined)}
-                    />
-                  )}
-                </span>
-              )}
+              {actions}
             </div>
           );
         })}

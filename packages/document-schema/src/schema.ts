@@ -67,7 +67,7 @@ export const componentRefSchema: z.ZodType<ComponentRef> = z.strictObject({
 export const propValueSchema: z.ZodType<PropValue> = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('literal'),
-    value: z.union([z.string(), z.number(), z.boolean(), z.null()]),
+    value: json,
   }),
   z.strictObject({ type: z.literal('string'), key: z.string().min(1) }),
   z.strictObject({ type: z.literal('token'), group: z.string().min(1), name: z.string().min(1) }),

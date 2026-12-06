@@ -642,6 +642,9 @@ export const en: Messages = {
       changeType: 'Change type of {name}',
       pickToken: 'Token of {name}',
       pickIcon: 'Icon of {name}',
+      addItem: 'Add item',
+      removeItem: 'Remove item {index}',
+      invalidJson: 'Invalid JSON',
       iconUnknown: 'The pack has no icon named «{name}».',
     },
     valueTypes: {

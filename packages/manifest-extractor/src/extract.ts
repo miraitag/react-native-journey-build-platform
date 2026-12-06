@@ -1,7 +1,12 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { RnjbError } from '@rnjb/core';
-import type { ComponentManifest, HookManifest, PropManifest } from '@rnjb/pack-schema';
+import type {
+  ComponentManifest,
+  HookManifest,
+  PropItemManifest,
+  PropManifest,
+} from '@rnjb/pack-schema';
 import { analyse, ts, type Analysis } from '@rnjb/ts-analysis';
 
 /**
@@ -193,7 +198,7 @@ function extractComponents(
         const declared = prop.declarations?.[0];
         return declared !== undefined && !isExternal(declared);
       })
-      .map((prop) => propManifest(checker, prop, defaults))
+      .map((prop) => propManifest(program, checker, prop, defaults))
       .sort((a, b) => a.name.localeCompare(b.name));
 
     const category = categoryOf(declaration, root);
@@ -204,6 +209,7 @@ function extractComponents(
       props === 'none'
         ? []
         : combinationsOf(
+            program,
             checker,
             props,
             declaration,
@@ -228,6 +234,7 @@ function extractComponents(
  * it forbids (`customSize?: never` unless `size` is `'custom'`).
  */
 function combinationsOf(
+  program: ts.Program,
   checker: ts.TypeChecker,
   props: ts.Type,
   declaration: ts.Declaration,
@@ -246,7 +253,7 @@ function combinationsOf(
       );
       if (type.flags & ts.TypeFlags.Never) combination[name] = [];
       else {
-        const { kind, options } = classify(type, '');
+        const { kind, options } = classify(program, checker, type, '', MAX_OBJECT_DEPTH);
         if (kind === 'enum' && options) combination[name] = options;
       }
     }
@@ -287,20 +294,32 @@ function componentProps(
   return undefined;
 }
 
+const MAX_OBJECT_DEPTH = 3;
+const MAX_OBJECT_FIELDS = 32;
+const OPAQUE_OBJECT_TYPE =
+  /\b(StyleProp|ViewStyle|TextStyle|ImageStyle|Ref|RefObject|MutableRefObject|ComponentRef|Animated|ImageSourcePropType)\b/;
+
 function propManifest(
+  program: ts.Program,
   checker: ts.TypeChecker,
   prop: ts.Symbol,
   defaults: ReadonlyMap<string, string | number | boolean | null>,
+  depth = 0,
+  seen: ReadonlySet<ts.Type> = new Set(),
 ): PropManifest {
-  const declaration = prop.declarations?.[0] as ts.Declaration;
+  const declaration = prop.declarations?.[0];
   const optional = Boolean(prop.flags & ts.SymbolFlags.Optional);
-  const type = checker.getNonNullableType(checker.getTypeOfSymbolAtLocation(prop, declaration));
+  const rawType = declaration
+    ? checker.getTypeOfSymbolAtLocation(prop, declaration)
+    : checker.getDeclaredTypeOfSymbol(prop);
+  const type = checker.getNonNullableType(rawType);
   const written =
+    declaration &&
     (ts.isPropertySignature(declaration) || ts.isPropertyDeclaration(declaration)) &&
     declaration.type
       ? declaration.type.getText()
       : checker.typeToString(type, declaration, ts.TypeFormatFlags.NoTruncation);
-  const { kind, options } = classify(type, written);
+  const { kind, options, fields, item } = classify(program, checker, type, written, depth, seen);
   const fallback = defaults.get(prop.name);
   const slot = prop.name === 'children' ? undefined : slotOf(checker, type, written);
   return {
@@ -309,6 +328,8 @@ function propManifest(
     kind,
     ...(options ? { options } : {}),
     ...(slot ? { slot } : {}),
+    ...(fields && fields.length > 0 ? { fields } : {}),
+    ...(item ? { item } : {}),
     optional,
     ...(fallback !== undefined ? { default: fallback } : {}),
     origin: 'extracted',
@@ -345,21 +366,141 @@ function slotOf(checker: ts.TypeChecker, type: ts.Type, written: string): PropMa
   return isRendered(type) ? 'element' : undefined;
 }
 
+const EMPTY_DEFAULTS = new Map<string, Literal>();
+
+function isBuiltinObject(program: ts.Program, type: ts.Type): boolean {
+  const symbol = type.getSymbol();
+  if (!symbol?.declarations?.length) return false;
+  return symbol.declarations.every((decl) =>
+    program.isSourceFileDefaultLibrary(decl.getSourceFile()),
+  );
+}
+
+function isPlainObjectType(checker: ts.TypeChecker, type: ts.Type): boolean {
+  return (
+    Boolean(type.flags & ts.TypeFlags.Object || type.isIntersection()) &&
+    !checker.isArrayType(type) &&
+    !checker.isTupleType(type) &&
+    type.getCallSignatures().length === 0
+  );
+}
+
+function extractObjectFields(
+  program: ts.Program,
+  checker: ts.TypeChecker,
+  type: ts.Type,
+  depth: number,
+  seen: ReadonlySet<ts.Type>,
+): PropManifest[] {
+  if (depth >= MAX_OBJECT_DEPTH || seen.has(type) || isBuiltinObject(program, type)) return [];
+  const props = checker
+    .getPropertiesOfType(type)
+    .filter((prop) => !SKIPPED_PROPS.has(prop.name) && !prop.name.startsWith('__'));
+  if (props.length === 0 || props.length > MAX_OBJECT_FIELDS) return [];
+  const nextSeen = new Set(seen);
+  nextSeen.add(type);
+  return props
+    .map((prop) => propManifest(program, checker, prop, EMPTY_DEFAULTS, depth + 1, nextSeen))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Merges properties of a union of object shapes (e.g. discriminated unions like `LabelIconState`). */
+function extractUnionObjectFields(
+  program: ts.Program,
+  checker: ts.TypeChecker,
+  members: readonly ts.Type[],
+  depth: number,
+  seen: ReadonlySet<ts.Type>,
+): PropManifest[] {
+  if (depth >= MAX_OBJECT_DEPTH) return [];
+  const byName = new Map<string, { members: PropManifest[]; count: number }>();
+  for (const member of members) {
+    for (const field of extractObjectFields(program, checker, member, depth, seen)) {
+      const entry = byName.get(field.name) ?? { members: [], count: 0 };
+      entry.members.push(field);
+      entry.count += 1;
+      byName.set(field.name, entry);
+    }
+  }
+  const merged: PropManifest[] = [];
+  for (const [name, entry] of byName) {
+    const optional = entry.count < members.length || entry.members.some((m) => m.optional);
+    const first = entry.members[0]!;
+    if (entry.members.every((m) => m.kind === 'enum' && m.options)) {
+      const options = [...new Set(entry.members.flatMap((m) => m.options ?? []))];
+      merged.push({
+        name,
+        type: [...new Set(entry.members.map((m) => m.type))].join(' | '),
+        kind: 'enum',
+        options,
+        optional,
+        origin: 'extracted',
+      });
+    } else {
+      merged.push({ ...first, optional });
+    }
+  }
+  return merged.sort((a, b) => a.name.localeCompare(b.name));
+}
+
 function classify(
+  program: ts.Program,
+  checker: ts.TypeChecker,
   type: ts.Type,
   written: string,
-): { kind: PropManifest['kind']; options?: (string | number)[] } {
+  depth = 0,
+  seen: ReadonlySet<ts.Type> = new Set(),
+): {
+  kind: PropManifest['kind'];
+  options?: (string | number)[];
+  fields?: PropManifest[];
+  item?: PropItemManifest;
+} {
   if (NODE_TYPE.test(written)) return { kind: 'node' };
   if (type.flags & ts.TypeFlags.BooleanLike) return { kind: 'boolean' };
   if (type.isUnion()) {
-    const members = type.types;
-    if (members.every((member) => member.flags & ts.TypeFlags.BooleanLike))
+    const members = type.types.filter(
+      (member) =>
+        !(member.flags & (ts.TypeFlags.Never | ts.TypeFlags.Undefined | ts.TypeFlags.Null)),
+    );
+    if (members.length > 0 && members.every((member) => member.flags & ts.TypeFlags.BooleanLike))
       return { kind: 'boolean' };
-    if (members.every((member) => member.isStringLiteral() || member.isNumberLiteral())) {
+    if (
+      members.length > 0 &&
+      members.every((member) => member.isStringLiteral() || member.isNumberLiteral())
+    ) {
       return {
         kind: 'enum',
         options: members.map((member) => (member as ts.LiteralType).value as string | number),
       };
+    }
+    const isStringMember = (member: ts.Type): boolean =>
+      Boolean(member.flags & ts.TypeFlags.StringLike) ||
+      (member.isIntersection() &&
+        member.types.some((part) => Boolean(part.flags & ts.TypeFlags.StringLike)));
+    if (members.length > 0 && members.every(isStringMember)) {
+      return { kind: 'string' };
+    }
+    const isNumberMember = (member: ts.Type): boolean =>
+      Boolean(member.flags & ts.TypeFlags.NumberLike) ||
+      (member.isIntersection() &&
+        member.types.some((part) => Boolean(part.flags & ts.TypeFlags.NumberLike)));
+    if (members.length > 0 && members.every(isNumberMember)) {
+      return { kind: 'number' };
+    }
+    if (
+      members.length > 0 &&
+      members.every((member) => checker.isArrayType(member) || checker.isTupleType(member))
+    ) {
+      return classify(program, checker, members[0]!, written, depth, seen);
+    }
+    if (
+      !OPAQUE_OBJECT_TYPE.test(written) &&
+      members.length > 0 &&
+      members.every((member) => isPlainObjectType(checker, member))
+    ) {
+      const fields = extractUnionObjectFields(program, checker, members, depth, seen);
+      return fields.length > 0 ? { kind: 'object', fields } : { kind: 'object' };
     }
   }
   if (type.isStringLiteral() || type.isNumberLiteral()) {
@@ -367,9 +508,50 @@ function classify(
   }
   if (type.flags & ts.TypeFlags.StringLike) return { kind: 'string' };
   if (type.flags & ts.TypeFlags.NumberLike) return { kind: 'number' };
+  if (checker.isArrayType(type) || checker.isTupleType(type)) {
+    const element =
+      checker.getTypeArguments(type as ts.TypeReference)[0] ?? type.getNumberIndexType();
+    if (element && depth < MAX_OBJECT_DEPTH && !seen.has(type)) {
+      const nextSeen = new Set(seen);
+      nextSeen.add(type);
+      const elementType = checker.getNonNullableType(element);
+      const elementWritten = checker.typeToString(
+        elementType,
+        undefined,
+        ts.TypeFormatFlags.NoTruncation,
+      );
+      const classified = classify(
+        program,
+        checker,
+        elementType,
+        elementWritten,
+        depth + 1,
+        nextSeen,
+      );
+      return {
+        kind: 'array',
+        item: {
+          type: elementWritten,
+          kind: classified.kind,
+          ...(classified.options ? { options: classified.options } : {}),
+          ...(classified.fields && classified.fields.length > 0
+            ? { fields: classified.fields }
+            : {}),
+          ...(classified.item ? { item: classified.item } : {}),
+        },
+      };
+    }
+    return { kind: 'array' };
+  }
   if (type.getCallSignatures().length > 0) return { kind: 'function' };
   if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return { kind: 'unknown' };
-  if (type.flags & ts.TypeFlags.Object || type.isIntersection()) return { kind: 'object' };
+  if (type.flags & ts.TypeFlags.Object || type.isIntersection()) {
+    if (!OPAQUE_OBJECT_TYPE.test(written)) {
+      const fields = extractObjectFields(program, checker, type, depth, seen);
+      if (fields.length > 0) return { kind: 'object', fields };
+    }
+    return { kind: 'object' };
+  }
   return { kind: 'unknown' };
 }
 

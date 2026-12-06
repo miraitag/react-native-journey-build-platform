@@ -5,7 +5,7 @@ import { z } from 'zod';
  * every incoming message: the iframe has an opaque origin, so the shape is the only contract.
  */
 
-const display = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+const display = z.json();
 
 export const sceneNodeSchema = z.strictObject({
   id: z.string(),

@@ -2,7 +2,15 @@ import { useState } from 'react';
 import { ChevronRight, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Command, RnjbDocument, Screen } from '@rnjb/core';
-import { IconButton, Input, cx } from '@rnjb/ui';
+import {
+  Badge,
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+  IconButton,
+  Input,
+  cx,
+} from '@rnjb/ui';
 import type { MessageKey } from '@rnjb/i18n';
 import { useT } from '../app/preferences.ts';
 import {
@@ -131,6 +139,7 @@ export function HooksPanel({
               <ul className="flex flex-col px-1.5 pb-1.5">
                 {hooks.map((hook) => {
                   const count = used.get(`${hook.library}|${hook.name}`) ?? 0;
+                  const params = Object.entries(hook.params ?? {});
                   return (
                     <li
                       key={hook.name}
@@ -141,30 +150,83 @@ export function HooksPanel({
                         startDrag({ name: hook.name, drop: (screenId) => add(screenId, hook) });
                       }}
                       onDragEnd={endDrag}
-                      title={`${hook.signature}\nimport { ${hook.name} } from '${hook.importPath}'`}
                       className={cx(
                         'group flex gap-2 rounded-md px-1.5 py-1.5 hover:bg-hover',
                         editable && 'cursor-grab active:cursor-grabbing',
                       )}
                     >
-                      <span className="flex h-4 w-3 shrink-0 items-center justify-center">
-                        <KindMark kind={hook.isEffect ? 'effect' : 'value'} size={9} />
-                      </span>
-                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="flex items-center gap-1.5">
-                          <span className="shrink-0 font-mono text-xs font-medium">
-                            {hook.name}
-                          </span>
-                          {hook.isEffect && (
-                            <span className="text-2xs text-kind-effect">
-                              {i18n.t('editor.hooks.effect')}
+                      <HoverCard openDelay={250} closeDelay={120}>
+                        <HoverCardTrigger asChild>
+                          <div
+                            tabIndex={0}
+                            className="flex min-w-0 flex-1 gap-2 rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-accent"
+                          >
+                            <span className="flex h-4 w-3 shrink-0 items-center justify-center">
+                              <KindMark kind={hook.isEffect ? 'effect' : 'value'} size={9} />
                             </span>
-                          )}
-                        </span>
-                        {hook.description && (
-                          <p className="line-clamp-2 text-2xs text-fg-muted">{hook.description}</p>
-                        )}
-                      </div>
+                            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                              <span className="flex items-center gap-1.5">
+                                <span className="shrink-0 font-mono text-xs font-medium">
+                                  {hook.name}
+                                </span>
+                                {hook.isEffect && (
+                                  <span className="text-2xs text-kind-effect">
+                                    {i18n.t('editor.hooks.effect')}
+                                  </span>
+                                )}
+                              </span>
+                              {hook.description && (
+                                <p className="line-clamp-2 text-2xs text-fg-muted">
+                                  {hook.description}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        </HoverCardTrigger>
+                        <HoverCardContent side="right" align="start">
+                          <div className="flex flex-col gap-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                <KindMark kind={hook.isEffect ? 'effect' : 'value'} size={9} />
+                                <span className="truncate font-mono text-xs font-semibold">
+                                  {hook.name}
+                                </span>
+                              </span>
+                              <div className="flex shrink-0 items-center gap-1">
+                                {hook.isEffect && (
+                                  <Badge tone="warning">{i18n.t('editor.hooks.effect')}</Badge>
+                                )}
+                                <Badge>{i18n.t(ORIGIN_KEYS[hook.origin])}</Badge>
+                              </div>
+                            </div>
+                            {hook.description && (
+                              <p className="text-xs leading-relaxed whitespace-pre-wrap text-fg">
+                                {hook.description}
+                              </p>
+                            )}
+                            <pre className="overflow-x-auto rounded-md bg-panel px-2 py-1.5 font-mono text-2xs whitespace-pre-wrap break-all text-fg-muted">
+                              {hook.signature}
+                            </pre>
+                            {params.length > 0 && (
+                              <dl className="flex flex-col gap-1 border-t border-line-subtle pt-2">
+                                {params.map(([paramName, paramDesc]) => (
+                                  <div key={paramName} className="flex flex-col gap-0.5">
+                                    <dt className="font-mono text-2xs font-medium text-fg">
+                                      {paramName}
+                                    </dt>
+                                    <dd className="text-2xs leading-snug text-fg-muted">
+                                      {paramDesc}
+                                    </dd>
+                                  </div>
+                                ))}
+                              </dl>
+                            )}
+                            <p className="truncate border-t border-line-subtle pt-1.5 font-mono text-2xs text-fg-subtle">
+                              {`import { ${hook.name} } from '${hook.importPath}'`}
+                            </p>
+                          </div>
+                        </HoverCardContent>
+                      </HoverCard>
                       {count > 0 && (
                         <span
                           title={i18n.t('editor.hooks.inScreen', { count })}

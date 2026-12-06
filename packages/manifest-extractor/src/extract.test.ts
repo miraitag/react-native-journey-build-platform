@@ -388,3 +388,99 @@ export function Icon(props: (Nav | Art) & { size?: number }) {
     ]);
   });
 });
+
+describe('structured object, array and union-of-object props', () => {
+  let structured: string;
+  beforeAll(async () => {
+    structured = await mkdtemp(path.join(os.tmpdir(), 'rnjb-structured-'));
+    await writeFile(
+      path.join(structured, 'package.json'),
+      JSON.stringify({ name: '@acme/chips', version: '1.0.0', source: 'index.tsx' }),
+    );
+    await writeFile(
+      path.join(structured, 'index.tsx'),
+      `export interface LabelParams {
+  text: string;
+  optionalText?: string;
+}
+export type IconState =
+  | { type: 'Disabled' }
+  | { type: 'Enabled'; contentDescription: string; onPress?: () => void };
+export interface ActionItem {
+  id: string;
+  active?: boolean;
+}
+export enum ChipTone {
+  Primary = 'primary',
+  Secondary = 'secondary',
+}
+export interface ChoiceChipsProps {
+  items: string[];
+  labelParams: LabelParams;
+  iconState?: IconState;
+  actions?: ActionItem[];
+  tone?: ChipTone;
+  customColor?: 'red' | 'blue' | (string & {});
+  tags?: readonly string[];
+}
+export function ChoiceChips(_props: ChoiceChipsProps) { return null; }
+`,
+    );
+  });
+  afterAll(async () => {
+    await rm(structured, { recursive: true, force: true });
+  });
+
+  it('extracts array item shapes, nested object fields, enums, branded strings and discriminated object unions', async () => {
+    const { components } = await extractManifest(structured, { expectedPackage: '@acme/chips' });
+    const chips = components[0];
+    expect(componentManifestSchema.safeParse(chips).success).toBe(true);
+    const props = Object.fromEntries((chips?.props ?? []).map((prop) => [prop.name, prop]));
+    expect(props.items).toMatchObject({
+      kind: 'array',
+      item: { kind: 'string', type: 'string' },
+      optional: false,
+    });
+    expect(props.tags).toMatchObject({
+      kind: 'array',
+      item: { kind: 'string', type: 'string' },
+      optional: true,
+    });
+    expect(props.tone).toMatchObject({
+      kind: 'enum',
+      options: ['primary', 'secondary'],
+      optional: true,
+    });
+    expect(props.customColor).toMatchObject({
+      kind: 'string',
+      optional: true,
+    });
+    expect(props.labelParams).toMatchObject({
+      kind: 'object',
+      optional: false,
+      fields: [
+        { name: 'optionalText', kind: 'string', optional: true },
+        { name: 'text', kind: 'string', optional: false },
+      ],
+    });
+    expect(props.iconState).toMatchObject({
+      kind: 'object',
+      optional: true,
+      fields: [
+        { name: 'contentDescription', kind: 'string', optional: true },
+        { name: 'onPress', kind: 'function', optional: true },
+        { name: 'type', kind: 'enum', options: ['Disabled', 'Enabled'], optional: false },
+      ],
+    });
+    expect(props.actions).toMatchObject({
+      kind: 'array',
+      item: {
+        kind: 'object',
+        fields: [
+          { name: 'active', kind: 'boolean', optional: true },
+          { name: 'id', kind: 'string', optional: false },
+        ],
+      },
+    });
+  });
+});

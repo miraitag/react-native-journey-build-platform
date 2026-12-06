@@ -1,5 +1,10 @@
 import type { ReactNode } from 'react';
-import { Dialog as RadixDialog, DropdownMenu, Tabs as RadixTabs } from 'radix-ui';
+import {
+  Dialog as RadixDialog,
+  DropdownMenu,
+  HoverCard as RadixHoverCard,
+  Tabs as RadixTabs,
+} from 'radix-ui';
 import { X } from 'lucide-react';
 import { cx } from '../cx.ts';
 
@@ -196,6 +201,43 @@ export function MenuCheckboxItem({
       </span>
       <span className="flex-1">{children}</span>
     </DropdownMenu.CheckboxItem>
+  );
+}
+
+// --- HoverCard --------------------------------------------------------------
+
+export const HoverCard = RadixHoverCard.Root;
+export const HoverCardTrigger = RadixHoverCard.Trigger;
+
+export function HoverCardContent({
+  children,
+  side = 'right',
+  align = 'start',
+  sideOffset = 8,
+  className,
+}: {
+  children: ReactNode;
+  side?: 'top' | 'right' | 'bottom' | 'left';
+  align?: 'start' | 'center' | 'end';
+  sideOffset?: number;
+  className?: string;
+}) {
+  return (
+    <RadixHoverCard.Portal>
+      <RadixHoverCard.Content
+        side={side}
+        align={align}
+        sideOffset={sideOffset}
+        collisionPadding={12}
+        className={cx(
+          'z-50 w-72 max-w-[calc(100vw-24px)] rounded-lg border border-line-subtle bg-raised p-3 text-fg shadow-popover',
+          'data-[state=open]:animate-[fade-in_140ms_var(--ease-out)] motion-reduce:animate-none',
+          className,
+        )}
+      >
+        {children}
+      </RadixHoverCard.Content>
+    </RadixHoverCard.Portal>
   );
 }
 

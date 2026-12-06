@@ -29,7 +29,9 @@ const sameProp = (a: PropManifest, b: PropManifest) =>
   a.optional === b.optional &&
   a.default === b.default &&
   a.slot === b.slot &&
-  JSON.stringify(a.options ?? null) === JSON.stringify(b.options ?? null);
+  JSON.stringify(a.options ?? null) === JSON.stringify(b.options ?? null) &&
+  JSON.stringify(a.fields ?? null) === JSON.stringify(b.fields ?? null) &&
+  JSON.stringify(a.item ?? null) === JSON.stringify(b.item ?? null);
 
 function diffComponent(
   previous: ComponentManifest,

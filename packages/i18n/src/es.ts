@@ -647,6 +647,9 @@ export const es = {
       changeType: 'Cambiar tipo de {name}',
       pickToken: 'Token de {name}',
       pickIcon: 'Ícono de {name}',
+      addItem: 'Agregar elemento',
+      removeItem: 'Quitar elemento {index}',
+      invalidJson: 'JSON no válido',
       iconUnknown: 'El pack no tiene un ícono llamado «{name}».',
     },
     valueTypes: {

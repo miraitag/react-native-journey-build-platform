@@ -6,11 +6,14 @@ type Literal = string | number | boolean;
 export type Combination = Readonly<Record<string, readonly Literal[]>>;
 type Values = Readonly<Record<string, Literal | undefined>>;
 
+const isPrimitive = (value: unknown): value is Literal =>
+  typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
+
 /** Literal values of a node; bindings and expressions are unknown here, so they constrain nothing. */
 export function literalsOf(node: ComponentNode): Record<string, Literal> {
   const values: Record<string, Literal> = {};
   for (const [name, value] of Object.entries(node.props))
-    if (value.type === 'literal' && value.value !== null) values[name] = value.value;
+    if (value.type === 'literal' && isPrimitive(value.value)) values[name] = value.value;
   return values;
 }
 
@@ -76,7 +79,7 @@ export function setPropCommand(
   name: string,
   value: PropValue | undefined,
 ): Command {
-  const literal = value?.type === 'literal' && value.value !== null ? value.value : undefined;
+  const literal = value?.type === 'literal' && isPrimitive(value.value) ? value.value : undefined;
   const repairs = Object.entries(
     manifest?.combinations && literal !== undefined
       ? repairProps(manifest.combinations, { ...literalsOf(node), [name]: literal }, name, (prop) =>

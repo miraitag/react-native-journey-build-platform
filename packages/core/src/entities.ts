@@ -38,7 +38,7 @@ export interface ComponentRef {
 
 /** Typed prop values (§9.4). */
 export type PropValue =
-  | { type: 'literal'; value: JsonPrimitive }
+  | { type: 'literal'; value: JsonValue }
   | { type: 'string'; key: string }
   | { type: 'token'; group: string; name: string }
   | { type: 'icon'; name: string }

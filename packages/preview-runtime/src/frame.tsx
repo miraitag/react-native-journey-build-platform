@@ -57,6 +57,8 @@ class Guard extends Component<
   }
 }
 
+const NOOP = () => {};
+
 const isRenderable = (value: unknown): value is Parameters<typeof createElement>[0] =>
   typeof value === 'function' || (typeof value === 'object' && value !== null);
 
@@ -189,6 +191,18 @@ const PreviewNode = memo(function PreviewNodeView({ id, depth }: { id: string; d
         : children),
     );
   }
+  const defaultEntries = Object.entries(node.props).filter(([name]) => /^default[A-Z]/.test(name));
+  const defaultKey = defaultEntries.length > 0 ? JSON.stringify(defaultEntries) : undefined;
+  const runtimeProps: Record<string, unknown> = { ...node.props, ...slotProps };
+  for (const [propName, propVal] of Object.entries(runtimeProps)) {
+    if (
+      /^on[A-Z]/.test(propName) &&
+      typeof propVal === 'string' &&
+      (propVal === '{ƒ}' || /^\{[a-zA-Z]+\..+\}$/.test(propVal))
+    ) {
+      runtimeProps[propName] = NOOP;
+    }
+  }
   return (
     <View
       dataSet={{ nodeId: node.selectId ?? id, ...(node.selectId ? { part: '' } : {}) }}
@@ -196,7 +210,11 @@ const PreviewNode = memo(function PreviewNodeView({ id, depth }: { id: string; d
     >
       {isRenderable(real) ? (
         <Guard fallback={placeholder} attempt={node}>
-          {createElement(real, { ...node.props, ...slotProps }, ...children)}
+          {createElement(
+            real,
+            { ...(defaultKey !== undefined ? { key: defaultKey } : {}), ...runtimeProps },
+            ...children,
+          )}
         </Guard>
       ) : (
         placeholder

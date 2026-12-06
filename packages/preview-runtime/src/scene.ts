@@ -11,7 +11,7 @@ import type {
 } from '@rnjb/core';
 import type { Scene, SceneNode } from './protocol.ts';
 
-type Display = string | number | boolean | null;
+type Display = JsonValue;
 
 export interface SceneOptions {
   /** Sample data of the active screen state, used to show bindings (never evaluated). */
